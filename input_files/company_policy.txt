@@ -1,0 +1,2515 @@
+NORTHWIND DYNAMICS, INC.
+COMPANY POLICY HANDBOOK
+Document ID: NWD-POL-2025-004
+Version: 4.2        Effective Date: January 1, 2025
+Owner: Human Resources (hr@northwind-dynamics.example)
+Status: ACTIVE (dummy data for RAG testing)
+
+======================================================================
+TABLE OF CONTENTS
+======================================================================
+1. Purpose and Scope
+2. Working Hours and Remote Work
+3. Leave and Time Off
+4. Expenses and Travel
+5. Information Security
+6. Code of Conduct
+7. Escalation Contacts
+8. Revision History
+9. Department Procedures
+10. Country Annexes
+11. Frequently Asked Questions
+12. Glossary
+13. Detailed Procedures
+14. Policy Change Notices
+
+======================================================================
+1. PURPOSE AND SCOPE
+======================================================================
+This handbook applies to all full-time and part-time employees of
+Northwind Dynamics, Inc., including those in the Austin, Toronto and
+Nairobi offices. Contractors are covered only by Sections 5 and 6.
+
+In case of conflict between this handbook and local law, local law
+prevails.
+
+======================================================================
+2. WORKING HOURS AND REMOTE WORK
+======================================================================
+2.1 Core hours
+    Core collaboration hours are 10:00 to 15:00 local time, Monday
+    through Friday. Employees must be reachable during core hours.
+
+2.2 Remote work
+    Employees may work remotely up to THREE (3) days per week with
+    manager approval. Fully remote arrangements require written
+    approval from the VP of the employee's department and the Chief
+    Operating Officer.
+
+2.3 Home office stipend
+    A one-time stipend of USD 750 is provided to equip a home office.
+    A recurring internet allowance of USD 40 per month is paid to
+    remote employees.
+
+2.4 Overtime
+    Non-exempt employees receive 1.5x pay for hours above 40 per week.
+    Overtime must be approved in advance by a manager.
+
+======================================================================
+3. LEAVE AND TIME OFF
+======================================================================
+Type                   | Allowance              | Notes
+-----------------------|------------------------|---------------------
+Annual leave           | 20 days per year       | +1 day per year of
+                       |                        | service, max 30 days
+Sick leave             | 10 days per year       | Doctor's note needed
+                       |                        | after 3 consecutive
+                       |                        | days
+Parental leave         | 16 weeks fully paid    | For all parents
+Bereavement leave      | 5 days                 | Immediate family
+Volunteer day          | 1 day per year         | Pre-approved charity
+Public holidays        | Per office location    | See HR calendar
+
+Unused annual leave may be carried over up to 5 days into the next
+calendar year. Any excess is forfeited on March 31.
+
+======================================================================
+4. EXPENSES AND TRAVEL
+======================================================================
+4.1 Approval limits
+    - Up to USD 500:      direct manager
+    - USD 501 to 5,000:   department VP
+    - Above USD 5,000:    Chief Financial Officer (Mei-Ling Chen)
+
+4.2 Travel
+    Economy class is required for flights under 6 hours. Business
+    class is permitted for flights of 6 hours or longer.
+    Hotel nightly cap: USD 220 (USD 320 in New York, London, Tokyo).
+    Daily meal allowance: USD 65.
+
+4.3 Submission deadline
+    Expense reports must be submitted within 30 days of the expense
+    date through the Finance portal. Late reports require CFO
+    approval.
+
+======================================================================
+5. INFORMATION SECURITY
+======================================================================
+5.1 Passwords and authentication
+    - Minimum password length: 14 characters.
+    - Multi-factor authentication (MFA) is mandatory for all systems.
+    - Passwords must be rotated every 180 days unless a hardware key
+      is used.
+
+5.2 Data classification
+    PUBLIC        - may be shared externally (e.g., the Annual Report)
+    INTERNAL      - for employees only
+    CONFIDENTIAL  - need-to-know; encrypted at rest and in transit
+    RESTRICTED    - customer personal data, financial records, keys
+
+5.3 Incident reporting
+    Report suspected security incidents to security@northwind-
+    dynamics.example within 1 hour of discovery. Failure to report
+    promptly may result in disciplinary action.
+
+5.4 Device policy
+    Company laptops must use full-disk encryption. Personal devices
+    may access email only through the managed mobile app.
+
+======================================================================
+6. CODE OF CONDUCT
+======================================================================
+Northwind Dynamics maintains zero tolerance for harassment,
+discrimination, and retaliation. Employees are expected to:
+
+    a) Treat colleagues, customers and partners with respect.
+    b) Disclose conflicts of interest to their manager in writing.
+    c) Decline gifts valued above USD 100 from vendors.
+    d) Never trade securities using material non-public information.
+
+Concerns can be reported anonymously via the Ethics Hotline:
++1-512-555-0142 (24/7) or ethics@northwind-dynamics.example.
+
+======================================================================
+7. ESCALATION CONTACTS
+======================================================================
+Role                      Name              Extension
+------------------------  ----------------  ---------
+Chief Executive Officer   Amara Okafor      1001
+Chief Technology Officer  Daniel Reyes      1002
+Chief Financial Officer   Mei-Ling Chen     1003
+Chief Operating Officer   Samuel Tesfaye    1004
+Head of HR                Grace Lindqvist   1100
+Security Lead             Omar Haddad       1200
+
+======================================================================
+8. REVISION HISTORY
+======================================================================
+v4.2  2025-01-01  Remote work limit raised from 2 to 3 days per week.
+v4.1  2024-06-15  Parental leave increased from 12 to 16 weeks.
+v4.0  2024-01-01  Added Nairobi office; revised expense limits.
+v3.5  2023-03-10  Password minimum raised from 12 to 14 characters.
+
+NOTE: Versions prior to 4.2 are superseded and must not be used.
+
+
+======================================================================
+9. DEPARTMENT PROCEDURES
+======================================================================
+
+9.1 ENGINEERING
+    Department head: Daniel Reyes (ext. 1002)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Thursday at 14:00 local time.
+    On-call rotation: monthly; on-call allowance USD 200 per rotation.
+    Training budget per employee: USD 1500 per year.
+
+    Step 1. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 2. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 3. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 4. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 5. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 6. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 7. Document decisions in the shared wiki within two business days of the decision being made.
+
+    Required training for this department:
+      - Data privacy fundamentals (annual)
+      - First aid and safety (every 3 years)
+      - Incident response drill (twice per year)
+      - Security awareness (annual)
+
+9.2 MACHINE LEARNING
+    Department head: Priya Nair (ext. 1310)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Thursday at 10:00 local time.
+    On-call rotation: monthly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 2500 per year.
+
+    Step 1. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 2. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 3. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 4. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 5. Archive project files in the approved storage location when the project closes.
+    Step 6. Review access rights for team members every quarter and remove unused permissions.
+    Step 7. Escalate unresolved cross-team blockers to the department head after five business days.
+
+    Required training for this department:
+      - Export controls overview (annual)
+      - Code of conduct (annual)
+      - Anti-bribery and corruption (every 2 years)
+      - First aid and safety (every 3 years)
+
+9.3 FINANCE
+    Department head: Mei-Ling Chen (ext. 1003)
+    Approval authority: purchases up to USD 750 without VP sign-off.
+    Standing meeting: Tuesday at 11:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 1200 per year.
+
+    Step 1. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 2. Review access rights for team members every quarter and remove unused permissions.
+    Step 3. Archive project files in the approved storage location when the project closes.
+    Step 4. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 5. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 6. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 7. Record time spent on customer projects in the timesheet system by end of day Friday.
+
+    Required training for this department:
+      - Anti-bribery and corruption (every 2 years)
+      - First aid and safety (every 3 years)
+      - Code of conduct (annual)
+      - Security awareness (annual)
+
+9.4 OPERATIONS
+    Department head: Samuel Tesfaye (ext. 1004)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Monday at 14:00 local time.
+    On-call rotation: weekly; on-call allowance USD 250 per rotation.
+    Training budget per employee: USD 2000 per year.
+
+    Step 1. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 2. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 3. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 4. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 5. Archive project files in the approved storage location when the project closes.
+    Step 6. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 7. Report any customer-impacting issue to the incident channel within 15 minutes.
+
+    Required training for this department:
+      - Accessibility basics (annual)
+      - Incident response drill (twice per year)
+      - Anti-bribery and corruption (every 2 years)
+      - Export controls overview (annual)
+
+9.5 CUSTOMER SUPPORT
+    Department head: Lena Fischer (ext. 1410)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Tuesday at 11:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 1800 per year.
+
+    Step 1. Keep vendor contracts and renewals in the contract register maintained by Legal.
+    Step 2. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 3. Archive project files in the approved storage location when the project closes.
+    Step 4. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 5. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 6. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 7. Review access rights for team members every quarter and remove unused permissions.
+
+    Required training for this department:
+      - Data privacy fundamentals (annual)
+      - Security awareness (annual)
+      - Accessibility basics (annual)
+      - Anti-bribery and corruption (every 2 years)
+
+9.6 SALES
+    Department head: Marcus Bell (ext. 1510)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Tuesday at 10:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 200 per rotation.
+    Training budget per employee: USD 1500 per year.
+
+    Step 1. Archive project files in the approved storage location when the project closes.
+    Step 2. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 3. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 4. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 5. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 6. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 7. Open a ticket in the internal tracker before starting work that affects another team.
+
+    Required training for this department:
+      - First aid and safety (every 3 years)
+      - Accessibility basics (annual)
+      - Export controls overview (annual)
+      - Code of conduct (annual)
+
+9.7 MARKETING
+    Department head: Sofia Alvarez (ext. 1610)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Tuesday at 10:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 1200 per year.
+
+    Step 1. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 2. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 3. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 4. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 5. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 6. Review access rights for team members every quarter and remove unused permissions.
+    Step 7. Archive project files in the approved storage location when the project closes.
+
+    Required training for this department:
+      - First aid and safety (every 3 years)
+      - Anti-bribery and corruption (every 2 years)
+      - Security awareness (annual)
+      - Incident response drill (twice per year)
+
+9.8 LEGAL
+    Department head: Henrik Dahl (ext. 1710)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Tuesday at 10:00 local time.
+    On-call rotation: weekly; on-call allowance USD 250 per rotation.
+    Training budget per employee: USD 1800 per year.
+
+    Step 1. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 2. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 3. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 4. Review access rights for team members every quarter and remove unused permissions.
+    Step 5. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 6. Archive project files in the approved storage location when the project closes.
+    Step 7. Document decisions in the shared wiki within two business days of the decision being made.
+
+    Required training for this department:
+      - Accessibility basics (annual)
+      - Data privacy fundamentals (annual)
+      - Incident response drill (twice per year)
+      - Export controls overview (annual)
+
+9.9 PEOPLE & CULTURE
+    Department head: Grace Lindqvist (ext. 1100)
+    Approval authority: purchases up to USD 1000 without VP sign-off.
+    Standing meeting: Tuesday at 10:00 local time.
+    On-call rotation: monthly; on-call allowance USD 200 per rotation.
+    Training budget per employee: USD 1500 per year.
+
+    Step 1. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 2. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 3. Archive project files in the approved storage location when the project closes.
+    Step 4. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 5. Review access rights for team members every quarter and remove unused permissions.
+    Step 6. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 7. Escalate unresolved cross-team blockers to the department head after five business days.
+
+    Required training for this department:
+      - Security awareness (annual)
+      - Export controls overview (annual)
+      - Accessibility basics (annual)
+      - Incident response drill (twice per year)
+
+9.10 SECURITY
+    Department head: Omar Haddad (ext. 1200)
+    Approval authority: purchases up to USD 1000 without VP sign-off.
+    Standing meeting: Tuesday at 14:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 300 per rotation.
+    Training budget per employee: USD 2500 per year.
+
+    Step 1. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 2. Review access rights for team members every quarter and remove unused permissions.
+    Step 3. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 4. Keep vendor contracts and renewals in the contract register maintained by Legal.
+    Step 5. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 6. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 7. Follow the change-management calendar; no production changes on Fridays after 14:00.
+
+    Required training for this department:
+      - Export controls overview (annual)
+      - First aid and safety (every 3 years)
+      - Incident response drill (twice per year)
+      - Accessibility basics (annual)
+
+9.11 DATA PLATFORM
+    Department head: Wei Zhang (ext. 1320)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Wednesday at 10:00 local time.
+    On-call rotation: weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 1200 per year.
+
+    Step 1. Review access rights for team members every quarter and remove unused permissions.
+    Step 2. Archive project files in the approved storage location when the project closes.
+    Step 3. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 4. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 5. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 6. Keep vendor contracts and renewals in the contract register maintained by Legal.
+    Step 7. Follow the change-management calendar; no production changes on Fridays after 14:00.
+
+    Required training for this department:
+      - First aid and safety (every 3 years)
+      - Code of conduct (annual)
+      - Export controls overview (annual)
+      - Incident response drill (twice per year)
+
+9.12 PRODUCT
+    Department head: Ines Carvalho (ext. 1810)
+    Approval authority: purchases up to USD 750 without VP sign-off.
+    Standing meeting: Monday at 11:00 local time.
+    On-call rotation: weekly; on-call allowance USD 300 per rotation.
+    Training budget per employee: USD 1800 per year.
+
+    Step 1. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 2. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 3. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 4. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 5. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 6. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 7. Review access rights for team members every quarter and remove unused permissions.
+
+    Required training for this department:
+      - Security awareness (annual)
+      - Export controls overview (annual)
+      - First aid and safety (every 3 years)
+      - Accessibility basics (annual)
+
+9.13 DESIGN
+    Department head: Tomas Novak (ext. 1820)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Monday at 11:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 200 per rotation.
+    Training budget per employee: USD 1200 per year.
+
+    Step 1. Document decisions in the shared wiki within two business days of the decision being made.
+    Step 2. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 3. Keep vendor contracts and renewals in the contract register maintained by Legal.
+    Step 4. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 5. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 6. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 7. Hold a short retrospective after every project that runs longer than six weeks.
+
+    Required training for this department:
+      - Incident response drill (twice per year)
+      - Security awareness (annual)
+      - Export controls overview (annual)
+      - Anti-bribery and corruption (every 2 years)
+
+9.14 IT SERVICES
+    Department head: Ravi Menon (ext. 1210)
+    Approval authority: purchases up to USD 500 without VP sign-off.
+    Standing meeting: Thursday at 09:30 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 2500 per year.
+
+    Step 1. Archive project files in the approved storage location when the project closes.
+    Step 2. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 3. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 4. Review access rights for team members every quarter and remove unused permissions.
+    Step 5. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 6. Keep vendor contracts and renewals in the contract register maintained by Legal.
+    Step 7. Follow the change-management calendar; no production changes on Fridays after 14:00.
+
+    Required training for this department:
+      - Data privacy fundamentals (annual)
+      - Code of conduct (annual)
+      - Anti-bribery and corruption (every 2 years)
+      - Accessibility basics (annual)
+
+9.15 FACILITIES
+    Department head: Beatrice Owusu (ext. 1910)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Thursday at 14:00 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 150 per rotation.
+    Training budget per employee: USD 2500 per year.
+
+    Step 1. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 2. Open a ticket in the internal tracker before starting work that affects another team.
+    Step 3. Review access rights for team members every quarter and remove unused permissions.
+    Step 4. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 5. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 6. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 7. Keep vendor contracts and renewals in the contract register maintained by Legal.
+
+    Required training for this department:
+      - Anti-bribery and corruption (every 2 years)
+      - Incident response drill (twice per year)
+      - Security awareness (annual)
+      - Export controls overview (annual)
+
+9.16 PROCUREMENT
+    Department head: Karl Svensson (ext. 1920)
+    Approval authority: purchases up to USD 2000 without VP sign-off.
+    Standing meeting: Wednesday at 09:30 local time.
+    On-call rotation: bi-weekly; on-call allowance USD 250 per rotation.
+    Training budget per employee: USD 1500 per year.
+
+    Step 1. Record time spent on customer projects in the timesheet system by end of day Friday.
+    Step 2. Report any customer-impacting issue to the incident channel within 15 minutes.
+    Step 3. Hold a short retrospective after every project that runs longer than six weeks.
+    Step 4. Archive project files in the approved storage location when the project closes.
+    Step 5. Escalate unresolved cross-team blockers to the department head after five business days.
+    Step 6. Follow the change-management calendar; no production changes on Fridays after 14:00.
+    Step 7. Review access rights for team members every quarter and remove unused permissions.
+
+    Required training for this department:
+      - Anti-bribery and corruption (every 2 years)
+      - Code of conduct (annual)
+      - Export controls overview (annual)
+      - Accessibility basics (annual)
+
+======================================================================
+10. COUNTRY ANNEXES
+======================================================================
+
+The following annexes override Section 3 where they provide a higher entitlement.
+
+10.1 UNITED STATES
+    Office: Austin, Texas
+    Currency for payroll: USD
+    Annual leave: 20 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: 401(k) match: 4% of salary
+    Public holidays observed: 11 days per year
+    Payroll date: 15th and last day of each month
+    Notice period after probation: 1 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-united-states@northwind-dynamics.example
+
+10.2 CANADA
+    Office: Toronto, Ontario
+    Currency for payroll: CAD
+    Annual leave: 20 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: RRSP match: 3% of salary
+    Public holidays observed: 14 days per year
+    Payroll date: 28th of each month
+    Notice period after probation: 3 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-canada@northwind-dynamics.example
+
+10.3 MEXICO
+    Office: Monterrey
+    Currency for payroll: MXN
+    Annual leave: 12 days per year
+    Sick leave: 8 days per year
+    Retirement or social benefit: Aguinaldo: 30 days pay in December
+    Public holidays observed: 11 days per year
+    Payroll date: 28th of each month
+    Notice period after probation: 1 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-mexico@northwind-dynamics.example
+
+10.4 GERMANY
+    Office: Munich
+    Currency for payroll: EUR
+    Annual leave: 30 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: Employer pension contribution: 5%
+    Public holidays observed: 13 days per year
+    Payroll date: 25th of each month
+    Notice period after probation: 3 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-germany@northwind-dynamics.example
+
+10.5 UNITED KINGDOM
+    Office: London
+    Currency for payroll: GBP
+    Annual leave: 28 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: Pension auto-enrolment: employer 6%
+    Public holidays observed: 12 days per year
+    Payroll date: 28th of each month
+    Notice period after probation: 1 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-united-kingdom@northwind-dynamics.example
+
+10.6 FRANCE
+    Office: Paris
+    Currency for payroll: EUR
+    Annual leave: 25 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: Meal vouchers EUR 9 per working day
+    Public holidays observed: 15 days per year
+    Payroll date: last business day of each month
+    Notice period after probation: 1 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-france@northwind-dynamics.example
+
+10.7 NETHERLANDS
+    Office: Rotterdam
+    Currency for payroll: EUR
+    Annual leave: 25 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: Holiday allowance: 8% of annual salary
+    Public holidays observed: 14 days per year
+    Payroll date: 15th and last day of each month
+    Notice period after probation: 3 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-netherlands@northwind-dynamics.example
+
+10.8 KENYA
+    Office: Nairobi
+    Currency for payroll: KES
+    Annual leave: 21 days per year
+    Sick leave: 14 days per year
+    Retirement or social benefit: NSSF and NHIF contributions per statute
+    Public holidays observed: 15 days per year
+    Payroll date: last business day of each month
+    Notice period after probation: 1 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-kenya@northwind-dynamics.example
+
+10.9 NIGERIA
+    Office: Lagos
+    Currency for payroll: NGN
+    Annual leave: 20 days per year
+    Sick leave: 12 days per year
+    Retirement or social benefit: Pension: employer 10%, employee 8%
+    Public holidays observed: 12 days per year
+    Payroll date: 25th of each month
+    Notice period after probation: 3 month(s)
+    Probation period: 6 months
+    Local HR contact: hr-nigeria@northwind-dynamics.example
+
+10.10 INDIA
+    Office: Bengaluru
+    Currency for payroll: INR
+    Annual leave: 18 days per year
+    Sick leave: 12 days per year
+    Retirement or social benefit: Provident fund: employer 12% of basic
+    Public holidays observed: 12 days per year
+    Payroll date: last business day of each month
+    Notice period after probation: 2 month(s)
+    Probation period: 6 months
+    Local HR contact: hr-india@northwind-dynamics.example
+
+10.11 SINGAPORE
+    Office: Singapore
+    Currency for payroll: SGD
+    Annual leave: 18 days per year
+    Sick leave: 14 days per year
+    Retirement or social benefit: CPF employer contribution per statute
+    Public holidays observed: 8 days per year
+    Payroll date: 28th of each month
+    Notice period after probation: 2 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-singapore@northwind-dynamics.example
+
+10.12 VIETNAM
+    Office: Ho Chi Minh City
+    Currency for payroll: VND
+    Annual leave: 14 days per year
+    Sick leave: 10 days per year
+    Retirement or social benefit: Social insurance per statute; Tet bonus
+    Public holidays observed: 11 days per year
+    Payroll date: 25th of each month
+    Notice period after probation: 2 month(s)
+    Probation period: 3 months
+    Local HR contact: hr-vietnam@northwind-dynamics.example
+
+======================================================================
+11. FREQUENTLY ASKED QUESTIONS
+======================================================================
+
+Q1. How many remote days am I allowed per week?
+A1. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO.
+
+Q2. What is the home office stipend?
+A2. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees.
+
+Q3. How long do I have to submit an expense report?
+A3. 30 days from the expense date, through the Finance portal. Late reports need CFO approval.
+
+Q4. Who approves an expense of USD 3,000?
+A4. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000.
+
+Q5. What is the minimum password length?
+A5. 14 characters. MFA is mandatory on all systems.
+
+Q6. How quickly must a security incident be reported?
+A6. Within 1 hour of discovery, to security@northwind-dynamics.example.
+
+Q7. How much parental leave is offered?
+A7. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1.
+
+Q8. Can I carry over unused annual leave?
+A8. Up to 5 days into the next calendar year. Any excess is forfeited on March 31.
+
+Q9. Which class of flight can I book?
+A9. Economy for flights under 6 hours, business class for 6 hours or longer.
+
+Q10. What is the hotel nightly cap?
+A10. USD 220, or USD 320 in New York, London and Tokyo.
+
+Q11. What is the daily meal allowance when travelling?
+A11. USD 65 per day.
+
+Q12. What is the gift limit from vendors?
+A12. Decline gifts valued above USD 100.
+
+Q13. How do I report a conduct concern anonymously?
+A13. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example.
+
+Q14. Are personal devices allowed?
+A14. Only for email through the managed mobile app. Company laptops must use full-disk encryption.
+
+Q15. How often must passwords be rotated?
+A15. Every 180 days unless a hardware key is used.
+
+Q16. What are the core working hours?
+A16. 10:00 to 15:00 local time, Monday to Friday.
+
+Q17. How is overtime paid?
+A17. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval.
+
+Q18. How many days of bereavement leave do I get?
+A18. 5 days for immediate family.
+
+Q19. Is there a volunteer day?
+A19. Yes, 1 day per year at a pre-approved charity.
+
+Q20. Who is the Head of HR?
+A20. Grace Lindqvist, extension 1100.
+
+Q21. How many remote days am I allowed per week? (variation 2)
+A21. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. See also the Country Annexes in Section 10 for local differences.
+
+Q22. What is the home office stipend? (variation 2)
+A22. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. See also the Country Annexes in Section 10 for local differences.
+
+Q23. How long do I have to submit an expense report? (variation 2)
+A23. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. See also the Country Annexes in Section 10 for local differences.
+
+Q24. Who approves an expense of USD 3,000? (variation 2)
+A24. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. See also the Country Annexes in Section 10 for local differences.
+
+Q25. What is the minimum password length? (variation 2)
+A25. 14 characters. MFA is mandatory on all systems. See also the Country Annexes in Section 10 for local differences.
+
+Q26. How quickly must a security incident be reported? (variation 2)
+A26. Within 1 hour of discovery, to security@northwind-dynamics.example. See also the Country Annexes in Section 10 for local differences.
+
+Q27. How much parental leave is offered? (variation 2)
+A27. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. See also the Country Annexes in Section 10 for local differences.
+
+Q28. Can I carry over unused annual leave? (variation 2)
+A28. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. See also the Country Annexes in Section 10 for local differences.
+
+Q29. Which class of flight can I book? (variation 2)
+A29. Economy for flights under 6 hours, business class for 6 hours or longer. See also the Country Annexes in Section 10 for local differences.
+
+Q30. What is the hotel nightly cap? (variation 2)
+A30. USD 220, or USD 320 in New York, London and Tokyo. See also the Country Annexes in Section 10 for local differences.
+
+Q31. What is the daily meal allowance when travelling? (variation 2)
+A31. USD 65 per day. See also the Country Annexes in Section 10 for local differences.
+
+Q32. What is the gift limit from vendors? (variation 2)
+A32. Decline gifts valued above USD 100. See also the Country Annexes in Section 10 for local differences.
+
+Q33. How do I report a conduct concern anonymously? (variation 2)
+A33. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. See also the Country Annexes in Section 10 for local differences.
+
+Q34. Are personal devices allowed? (variation 2)
+A34. Only for email through the managed mobile app. Company laptops must use full-disk encryption. See also the Country Annexes in Section 10 for local differences.
+
+Q35. How often must passwords be rotated? (variation 2)
+A35. Every 180 days unless a hardware key is used. See also the Country Annexes in Section 10 for local differences.
+
+Q36. What are the core working hours? (variation 2)
+A36. 10:00 to 15:00 local time, Monday to Friday. See also the Country Annexes in Section 10 for local differences.
+
+Q37. How is overtime paid? (variation 2)
+A37. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. See also the Country Annexes in Section 10 for local differences.
+
+Q38. How many days of bereavement leave do I get? (variation 2)
+A38. 5 days for immediate family. See also the Country Annexes in Section 10 for local differences.
+
+Q39. Is there a volunteer day? (variation 2)
+A39. Yes, 1 day per year at a pre-approved charity. See also the Country Annexes in Section 10 for local differences.
+
+Q40. Who is the Head of HR? (variation 2)
+A40. Grace Lindqvist, extension 1100. See also the Country Annexes in Section 10 for local differences.
+
+Q41. How many remote days am I allowed per week? (variation 3)
+A41. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. Contact HR if your situation is unusual.
+
+Q42. What is the home office stipend? (variation 3)
+A42. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. Contact HR if your situation is unusual.
+
+Q43. How long do I have to submit an expense report? (variation 3)
+A43. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. Contact HR if your situation is unusual.
+
+Q44. Who approves an expense of USD 3,000? (variation 3)
+A44. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. Contact HR if your situation is unusual.
+
+Q45. What is the minimum password length? (variation 3)
+A45. 14 characters. MFA is mandatory on all systems. Contact HR if your situation is unusual.
+
+Q46. How quickly must a security incident be reported? (variation 3)
+A46. Within 1 hour of discovery, to security@northwind-dynamics.example. Contact HR if your situation is unusual.
+
+Q47. How much parental leave is offered? (variation 3)
+A47. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. Contact HR if your situation is unusual.
+
+Q48. Can I carry over unused annual leave? (variation 3)
+A48. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. Contact HR if your situation is unusual.
+
+Q49. Which class of flight can I book? (variation 3)
+A49. Economy for flights under 6 hours, business class for 6 hours or longer. Contact HR if your situation is unusual.
+
+Q50. What is the hotel nightly cap? (variation 3)
+A50. USD 220, or USD 320 in New York, London and Tokyo. Contact HR if your situation is unusual.
+
+Q51. What is the daily meal allowance when travelling? (variation 3)
+A51. USD 65 per day. Contact HR if your situation is unusual.
+
+Q52. What is the gift limit from vendors? (variation 3)
+A52. Decline gifts valued above USD 100. Contact HR if your situation is unusual.
+
+Q53. How do I report a conduct concern anonymously? (variation 3)
+A53. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. Contact HR if your situation is unusual.
+
+Q54. Are personal devices allowed? (variation 3)
+A54. Only for email through the managed mobile app. Company laptops must use full-disk encryption. Contact HR if your situation is unusual.
+
+Q55. How often must passwords be rotated? (variation 3)
+A55. Every 180 days unless a hardware key is used. Contact HR if your situation is unusual.
+
+Q56. What are the core working hours? (variation 3)
+A56. 10:00 to 15:00 local time, Monday to Friday. Contact HR if your situation is unusual.
+
+Q57. How is overtime paid? (variation 3)
+A57. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. Contact HR if your situation is unusual.
+
+Q58. How many days of bereavement leave do I get? (variation 3)
+A58. 5 days for immediate family. Contact HR if your situation is unusual.
+
+Q59. Is there a volunteer day? (variation 3)
+A59. Yes, 1 day per year at a pre-approved charity. Contact HR if your situation is unusual.
+
+Q60. Who is the Head of HR? (variation 3)
+A60. Grace Lindqvist, extension 1100. Contact HR if your situation is unusual.
+
+Q61. How many remote days am I allowed per week? (variation 4)
+A61. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. This answer reflects version 4.2 of the handbook.
+
+Q62. What is the home office stipend? (variation 4)
+A62. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. This answer reflects version 4.2 of the handbook.
+
+Q63. How long do I have to submit an expense report? (variation 4)
+A63. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. This answer reflects version 4.2 of the handbook.
+
+Q64. Who approves an expense of USD 3,000? (variation 4)
+A64. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. This answer reflects version 4.2 of the handbook.
+
+Q65. What is the minimum password length? (variation 4)
+A65. 14 characters. MFA is mandatory on all systems. This answer reflects version 4.2 of the handbook.
+
+Q66. How quickly must a security incident be reported? (variation 4)
+A66. Within 1 hour of discovery, to security@northwind-dynamics.example. This answer reflects version 4.2 of the handbook.
+
+Q67. How much parental leave is offered? (variation 4)
+A67. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. This answer reflects version 4.2 of the handbook.
+
+Q68. Can I carry over unused annual leave? (variation 4)
+A68. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. This answer reflects version 4.2 of the handbook.
+
+Q69. Which class of flight can I book? (variation 4)
+A69. Economy for flights under 6 hours, business class for 6 hours or longer. This answer reflects version 4.2 of the handbook.
+
+Q70. What is the hotel nightly cap? (variation 4)
+A70. USD 220, or USD 320 in New York, London and Tokyo. This answer reflects version 4.2 of the handbook.
+
+Q71. What is the daily meal allowance when travelling? (variation 4)
+A71. USD 65 per day. This answer reflects version 4.2 of the handbook.
+
+Q72. What is the gift limit from vendors? (variation 4)
+A72. Decline gifts valued above USD 100. This answer reflects version 4.2 of the handbook.
+
+Q73. How do I report a conduct concern anonymously? (variation 4)
+A73. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. This answer reflects version 4.2 of the handbook.
+
+Q74. Are personal devices allowed? (variation 4)
+A74. Only for email through the managed mobile app. Company laptops must use full-disk encryption. This answer reflects version 4.2 of the handbook.
+
+Q75. How often must passwords be rotated? (variation 4)
+A75. Every 180 days unless a hardware key is used. This answer reflects version 4.2 of the handbook.
+
+Q76. What are the core working hours? (variation 4)
+A76. 10:00 to 15:00 local time, Monday to Friday. This answer reflects version 4.2 of the handbook.
+
+Q77. How is overtime paid? (variation 4)
+A77. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. This answer reflects version 4.2 of the handbook.
+
+Q78. How many days of bereavement leave do I get? (variation 4)
+A78. 5 days for immediate family. This answer reflects version 4.2 of the handbook.
+
+Q79. Is there a volunteer day? (variation 4)
+A79. Yes, 1 day per year at a pre-approved charity. This answer reflects version 4.2 of the handbook.
+
+Q80. Who is the Head of HR? (variation 4)
+A80. Grace Lindqvist, extension 1100. This answer reflects version 4.2 of the handbook.
+
+Q81. How many remote days am I allowed per week? (variation 5)
+A81. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. Managers can grant exceptions only where this handbook says so.
+
+Q82. What is the home office stipend? (variation 5)
+A82. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. Managers can grant exceptions only where this handbook says so.
+
+Q83. How long do I have to submit an expense report? (variation 5)
+A83. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. Managers can grant exceptions only where this handbook says so.
+
+Q84. Who approves an expense of USD 3,000? (variation 5)
+A84. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. Managers can grant exceptions only where this handbook says so.
+
+Q85. What is the minimum password length? (variation 5)
+A85. 14 characters. MFA is mandatory on all systems. Managers can grant exceptions only where this handbook says so.
+
+Q86. How quickly must a security incident be reported? (variation 5)
+A86. Within 1 hour of discovery, to security@northwind-dynamics.example. Managers can grant exceptions only where this handbook says so.
+
+Q87. How much parental leave is offered? (variation 5)
+A87. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. Managers can grant exceptions only where this handbook says so.
+
+Q88. Can I carry over unused annual leave? (variation 5)
+A88. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. Managers can grant exceptions only where this handbook says so.
+
+Q89. Which class of flight can I book? (variation 5)
+A89. Economy for flights under 6 hours, business class for 6 hours or longer. Managers can grant exceptions only where this handbook says so.
+
+Q90. What is the hotel nightly cap? (variation 5)
+A90. USD 220, or USD 320 in New York, London and Tokyo. Managers can grant exceptions only where this handbook says so.
+
+Q91. What is the daily meal allowance when travelling? (variation 5)
+A91. USD 65 per day. Managers can grant exceptions only where this handbook says so.
+
+Q92. What is the gift limit from vendors? (variation 5)
+A92. Decline gifts valued above USD 100. Managers can grant exceptions only where this handbook says so.
+
+Q93. How do I report a conduct concern anonymously? (variation 5)
+A93. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. Managers can grant exceptions only where this handbook says so.
+
+Q94. Are personal devices allowed? (variation 5)
+A94. Only for email through the managed mobile app. Company laptops must use full-disk encryption. Managers can grant exceptions only where this handbook says so.
+
+Q95. How often must passwords be rotated? (variation 5)
+A95. Every 180 days unless a hardware key is used. Managers can grant exceptions only where this handbook says so.
+
+Q96. What are the core working hours? (variation 5)
+A96. 10:00 to 15:00 local time, Monday to Friday. Managers can grant exceptions only where this handbook says so.
+
+Q97. How is overtime paid? (variation 5)
+A97. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. Managers can grant exceptions only where this handbook says so.
+
+Q98. How many days of bereavement leave do I get? (variation 5)
+A98. 5 days for immediate family. Managers can grant exceptions only where this handbook says so.
+
+Q99. Is there a volunteer day? (variation 5)
+A99. Yes, 1 day per year at a pre-approved charity. Managers can grant exceptions only where this handbook says so.
+
+Q100. Who is the Head of HR? (variation 5)
+A100. Grace Lindqvist, extension 1100. Managers can grant exceptions only where this handbook says so.
+
+Q101. How many remote days am I allowed per week? (variation 6)
+A101. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO.
+
+Q102. What is the home office stipend? (variation 6)
+A102. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees.
+
+Q103. How long do I have to submit an expense report? (variation 6)
+A103. 30 days from the expense date, through the Finance portal. Late reports need CFO approval.
+
+Q104. Who approves an expense of USD 3,000? (variation 6)
+A104. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000.
+
+Q105. What is the minimum password length? (variation 6)
+A105. 14 characters. MFA is mandatory on all systems.
+
+Q106. How quickly must a security incident be reported? (variation 6)
+A106. Within 1 hour of discovery, to security@northwind-dynamics.example.
+
+Q107. How much parental leave is offered? (variation 6)
+A107. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1.
+
+Q108. Can I carry over unused annual leave? (variation 6)
+A108. Up to 5 days into the next calendar year. Any excess is forfeited on March 31.
+
+Q109. Which class of flight can I book? (variation 6)
+A109. Economy for flights under 6 hours, business class for 6 hours or longer.
+
+Q110. What is the hotel nightly cap? (variation 6)
+A110. USD 220, or USD 320 in New York, London and Tokyo.
+
+Q111. What is the daily meal allowance when travelling? (variation 6)
+A111. USD 65 per day.
+
+Q112. What is the gift limit from vendors? (variation 6)
+A112. Decline gifts valued above USD 100.
+
+Q113. How do I report a conduct concern anonymously? (variation 6)
+A113. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example.
+
+Q114. Are personal devices allowed? (variation 6)
+A114. Only for email through the managed mobile app. Company laptops must use full-disk encryption.
+
+Q115. How often must passwords be rotated? (variation 6)
+A115. Every 180 days unless a hardware key is used.
+
+Q116. What are the core working hours? (variation 6)
+A116. 10:00 to 15:00 local time, Monday to Friday.
+
+Q117. How is overtime paid? (variation 6)
+A117. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval.
+
+Q118. How many days of bereavement leave do I get? (variation 6)
+A118. 5 days for immediate family.
+
+Q119. Is there a volunteer day? (variation 6)
+A119. Yes, 1 day per year at a pre-approved charity.
+
+Q120. Who is the Head of HR? (variation 6)
+A120. Grace Lindqvist, extension 1100.
+
+Q121. How many remote days am I allowed per week? (variation 7)
+A121. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. See also the Country Annexes in Section 10 for local differences.
+
+Q122. What is the home office stipend? (variation 7)
+A122. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. See also the Country Annexes in Section 10 for local differences.
+
+Q123. How long do I have to submit an expense report? (variation 7)
+A123. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. See also the Country Annexes in Section 10 for local differences.
+
+Q124. Who approves an expense of USD 3,000? (variation 7)
+A124. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. See also the Country Annexes in Section 10 for local differences.
+
+Q125. What is the minimum password length? (variation 7)
+A125. 14 characters. MFA is mandatory on all systems. See also the Country Annexes in Section 10 for local differences.
+
+Q126. How quickly must a security incident be reported? (variation 7)
+A126. Within 1 hour of discovery, to security@northwind-dynamics.example. See also the Country Annexes in Section 10 for local differences.
+
+Q127. How much parental leave is offered? (variation 7)
+A127. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. See also the Country Annexes in Section 10 for local differences.
+
+Q128. Can I carry over unused annual leave? (variation 7)
+A128. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. See also the Country Annexes in Section 10 for local differences.
+
+Q129. Which class of flight can I book? (variation 7)
+A129. Economy for flights under 6 hours, business class for 6 hours or longer. See also the Country Annexes in Section 10 for local differences.
+
+Q130. What is the hotel nightly cap? (variation 7)
+A130. USD 220, or USD 320 in New York, London and Tokyo. See also the Country Annexes in Section 10 for local differences.
+
+Q131. What is the daily meal allowance when travelling? (variation 7)
+A131. USD 65 per day. See also the Country Annexes in Section 10 for local differences.
+
+Q132. What is the gift limit from vendors? (variation 7)
+A132. Decline gifts valued above USD 100. See also the Country Annexes in Section 10 for local differences.
+
+Q133. How do I report a conduct concern anonymously? (variation 7)
+A133. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. See also the Country Annexes in Section 10 for local differences.
+
+Q134. Are personal devices allowed? (variation 7)
+A134. Only for email through the managed mobile app. Company laptops must use full-disk encryption. See also the Country Annexes in Section 10 for local differences.
+
+Q135. How often must passwords be rotated? (variation 7)
+A135. Every 180 days unless a hardware key is used. See also the Country Annexes in Section 10 for local differences.
+
+Q136. What are the core working hours? (variation 7)
+A136. 10:00 to 15:00 local time, Monday to Friday. See also the Country Annexes in Section 10 for local differences.
+
+Q137. How is overtime paid? (variation 7)
+A137. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. See also the Country Annexes in Section 10 for local differences.
+
+Q138. How many days of bereavement leave do I get? (variation 7)
+A138. 5 days for immediate family. See also the Country Annexes in Section 10 for local differences.
+
+Q139. Is there a volunteer day? (variation 7)
+A139. Yes, 1 day per year at a pre-approved charity. See also the Country Annexes in Section 10 for local differences.
+
+Q140. Who is the Head of HR? (variation 7)
+A140. Grace Lindqvist, extension 1100. See also the Country Annexes in Section 10 for local differences.
+
+Q141. How many remote days am I allowed per week? (variation 8)
+A141. Up to three days per week with manager approval. Fully remote work needs written approval from your department VP and the COO. Contact HR if your situation is unusual.
+
+Q142. What is the home office stipend? (variation 8)
+A142. A one-time USD 750 stipend, plus USD 40 per month internet allowance for remote employees. Contact HR if your situation is unusual.
+
+Q143. How long do I have to submit an expense report? (variation 8)
+A143. 30 days from the expense date, through the Finance portal. Late reports need CFO approval. Contact HR if your situation is unusual.
+
+Q144. Who approves an expense of USD 3,000? (variation 8)
+A144. The department VP. Manager approval covers up to USD 500, the CFO covers anything above USD 5,000. Contact HR if your situation is unusual.
+
+Q145. What is the minimum password length? (variation 8)
+A145. 14 characters. MFA is mandatory on all systems. Contact HR if your situation is unusual.
+
+Q146. How quickly must a security incident be reported? (variation 8)
+A146. Within 1 hour of discovery, to security@northwind-dynamics.example. Contact HR if your situation is unusual.
+
+Q147. How much parental leave is offered? (variation 8)
+A147. 16 weeks fully paid, for all parents. This increased from 12 weeks in version 4.1. Contact HR if your situation is unusual.
+
+Q148. Can I carry over unused annual leave? (variation 8)
+A148. Up to 5 days into the next calendar year. Any excess is forfeited on March 31. Contact HR if your situation is unusual.
+
+Q149. Which class of flight can I book? (variation 8)
+A149. Economy for flights under 6 hours, business class for 6 hours or longer. Contact HR if your situation is unusual.
+
+Q150. What is the hotel nightly cap? (variation 8)
+A150. USD 220, or USD 320 in New York, London and Tokyo. Contact HR if your situation is unusual.
+
+Q151. What is the daily meal allowance when travelling? (variation 8)
+A151. USD 65 per day. Contact HR if your situation is unusual.
+
+Q152. What is the gift limit from vendors? (variation 8)
+A152. Decline gifts valued above USD 100. Contact HR if your situation is unusual.
+
+Q153. How do I report a conduct concern anonymously? (variation 8)
+A153. Call the Ethics Hotline at +1-512-555-0142 (24/7) or email ethics@northwind-dynamics.example. Contact HR if your situation is unusual.
+
+Q154. Are personal devices allowed? (variation 8)
+A154. Only for email through the managed mobile app. Company laptops must use full-disk encryption. Contact HR if your situation is unusual.
+
+Q155. How often must passwords be rotated? (variation 8)
+A155. Every 180 days unless a hardware key is used. Contact HR if your situation is unusual.
+
+Q156. What are the core working hours? (variation 8)
+A156. 10:00 to 15:00 local time, Monday to Friday. Contact HR if your situation is unusual.
+
+Q157. How is overtime paid? (variation 8)
+A157. Non-exempt employees receive 1.5x pay above 40 hours per week, with advance manager approval. Contact HR if your situation is unusual.
+
+Q158. How many days of bereavement leave do I get? (variation 8)
+A158. 5 days for immediate family. Contact HR if your situation is unusual.
+
+Q159. Is there a volunteer day? (variation 8)
+A159. Yes, 1 day per year at a pre-approved charity. Contact HR if your situation is unusual.
+
+Q160. Who is the Head of HR? (variation 8)
+A160. Grace Lindqvist, extension 1100. Contact HR if your situation is unusual.
+
+======================================================================
+12. GLOSSARY
+======================================================================
+
+MFA        - Multi-factor authentication. Used in Northwind policies and procedures.
+SOC 2      - Service Organization Control 2 audit report. Used in Northwind policies and procedures.
+ISO 27001  - International information security standard. Used in Northwind policies and procedures.
+PII        - Personally identifiable information. Used in Northwind policies and procedures.
+NDA        - Non-disclosure agreement. Used in Northwind policies and procedures.
+SLA        - Service level agreement. Used in Northwind policies and procedures.
+RTO        - Recovery time objective. Used in Northwind policies and procedures.
+RPO        - Recovery point objective. Used in Northwind policies and procedures.
+SSO        - Single sign-on. Used in Northwind policies and procedures.
+VPN        - Virtual private network. Used in Northwind policies and procedures.
+DLP        - Data loss prevention. Used in Northwind policies and procedures.
+BYOD       - Bring your own device. Used in Northwind policies and procedures.
+OKR        - Objectives and key results. Used in Northwind policies and procedures.
+KPI        - Key performance indicator. Used in Northwind policies and procedures.
+PTO        - Paid time off. Used in Northwind policies and procedures.
+FTE        - Full-time equivalent. Used in Northwind policies and procedures.
+CAB        - Change advisory board. Used in Northwind policies and procedures.
+RCA        - Root cause analysis. Used in Northwind policies and procedures.
+SOP        - Standard operating procedure. Used in Northwind policies and procedures.
+DPA        - Data processing agreement. Used in Northwind policies and procedures.
+
+======================================================================
+13. DETAILED PROCEDURES
+======================================================================
+
+13.1 NEW HIRE ONBOARDING
+    Procedure owner: Legal
+    Review cycle: every 6 months
+    Target completion: 2 business days
+    Approval threshold: USD 10000
+
+    Purpose:
+      This procedure defines how new hire onboarding is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      1.1  Finance verifies the budget code and confirms available funds before approval is granted.
+      1.2  Legal reviews contractual or regulatory aspects where a third party is involved.
+      1.3  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      1.4  Approved requests are executed within five business days unless a different timeline is agreed.
+      1.5  Security reviews any request that touches customer data, credentials or production systems.
+      1.6  The request is routed automatically to the line manager for first-level review within two business days.
+      1.7  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      1.8  The owner records completion evidence in the register and closes the ticket.
+      1.9  The owning department checks the request against policy and records any exception in the tracker.
+
+    Notes:
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+
+13.2 EMPLOYEE OFFBOARDING
+    Procedure owner: Facilities
+    Review cycle: every 6 months
+    Target completion: 2 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how employee offboarding is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      2.1  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      2.2  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      2.3  Legal reviews contractual or regulatory aspects where a third party is involved.
+      2.4  The requester submits the request form in the internal portal with all required attachments.
+      2.5  The owner records completion evidence in the register and closes the ticket.
+      2.6  The owning department checks the request against policy and records any exception in the tracker.
+      2.7  Approved requests are executed within five business days unless a different timeline is agreed.
+      2.8  The request is routed automatically to the line manager for first-level review within two business days.
+      2.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.3 LAPTOP PROVISIONING
+    Procedure owner: Security
+    Review cycle: every 12 months
+    Target completion: 10 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how laptop provisioning is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      3.1  The owner records completion evidence in the register and closes the ticket.
+      3.2  Finance verifies the budget code and confirms available funds before approval is granted.
+      3.3  Security reviews any request that touches customer data, credentials or production systems.
+      3.4  The request is routed automatically to the line manager for first-level review within two business days.
+      3.5  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      3.6  Approved requests are executed within five business days unless a different timeline is agreed.
+      3.7  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      3.8  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      3.9  A quarterly audit samples closed tickets to verify that the procedure was followed.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+
+13.4 ACCESS REQUEST AND REVIEW
+    Procedure owner: Operations
+    Review cycle: every 24 months
+    Target completion: 3 business days
+    Approval threshold: USD 10000
+
+    Purpose:
+      This procedure defines how access request and review is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      4.1  The request is routed automatically to the line manager for first-level review within two business days.
+      4.2  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      4.3  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      4.4  Legal reviews contractual or regulatory aspects where a third party is involved.
+      4.5  The requester submits the request form in the internal portal with all required attachments.
+      4.6  Finance verifies the budget code and confirms available funds before approval is granted.
+      4.7  The owning department checks the request against policy and records any exception in the tracker.
+      4.8  Approved requests are executed within five business days unless a different timeline is agreed.
+      4.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Records for this procedure are retained for seven years.
+
+13.5 VENDOR ONBOARDING
+    Procedure owner: Legal
+    Review cycle: every 24 months
+    Target completion: 5 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how vendor onboarding is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      5.1  Approved requests are executed within five business days unless a different timeline is agreed.
+      5.2  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      5.3  Finance verifies the budget code and confirms available funds before approval is granted.
+      5.4  The owning department checks the request against policy and records any exception in the tracker.
+      5.5  The request is routed automatically to the line manager for first-level review within two business days.
+      5.6  The owner records completion evidence in the register and closes the ticket.
+      5.7  The requester submits the request form in the internal portal with all required attachments.
+      5.8  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      5.9  The requester is notified of the decision by email and the ticket is updated with the outcome.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.6 PURCHASE ORDER APPROVAL
+    Procedure owner: IT Services
+    Review cycle: every 18 months
+    Target completion: 3 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how purchase order approval is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      6.1  The requester submits the request form in the internal portal with all required attachments.
+      6.2  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      6.3  Legal reviews contractual or regulatory aspects where a third party is involved.
+      6.4  The owner records completion evidence in the register and closes the ticket.
+      6.5  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      6.6  The request is routed automatically to the line manager for first-level review within two business days.
+      6.7  Approved requests are executed within five business days unless a different timeline is agreed.
+      6.8  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      6.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+
+13.7 EXPENSE REIMBURSEMENT
+    Procedure owner: IT Services
+    Review cycle: every 12 months
+    Target completion: 2 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how expense reimbursement is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      7.1  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      7.2  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      7.3  The requester submits the request form in the internal portal with all required attachments.
+      7.4  The request is routed automatically to the line manager for first-level review within two business days.
+      7.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      7.6  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      7.7  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      7.8  Approved requests are executed within five business days unless a different timeline is agreed.
+      7.9  Legal reviews contractual or regulatory aspects where a third party is involved.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.8 BUSINESS TRAVEL BOOKING
+    Procedure owner: IT Services
+    Review cycle: every 24 months
+    Target completion: 10 business days
+    Approval threshold: USD 1000
+
+    Purpose:
+      This procedure defines how business travel booking is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      8.1  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      8.2  Approved requests are executed within five business days unless a different timeline is agreed.
+      8.3  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      8.4  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      8.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      8.6  The requester submits the request form in the internal portal with all required attachments.
+      8.7  The owner records completion evidence in the register and closes the ticket.
+      8.8  The request is routed automatically to the line manager for first-level review within two business days.
+      8.9  Legal reviews contractual or regulatory aspects where a third party is involved.
+
+    Notes:
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Records for this procedure are retained for seven years.
+      - Exceptions require written approval from the procedure owner and are logged.
+
+13.9 PERFORMANCE REVIEW CYCLE
+    Procedure owner: Finance
+    Review cycle: every 24 months
+    Target completion: 7 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how performance review cycle is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      9.1  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      9.2  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      9.3  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      9.4  Approved requests are executed within five business days unless a different timeline is agreed.
+      9.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      9.6  The owner records completion evidence in the register and closes the ticket.
+      9.7  Legal reviews contractual or regulatory aspects where a third party is involved.
+      9.8  The owning department checks the request against policy and records any exception in the tracker.
+      9.9  The requester submits the request form in the internal portal with all required attachments.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.10 PROMOTION AND COMPENSATION REVIEW
+    Procedure owner: Finance
+    Review cycle: every 12 months
+    Target completion: 10 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how promotion and compensation review is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      10.1  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      10.2  The owning department checks the request against policy and records any exception in the tracker.
+      10.3  The request is routed automatically to the line manager for first-level review within two business days.
+      10.4  Security reviews any request that touches customer data, credentials or production systems.
+      10.5  The owner records completion evidence in the register and closes the ticket.
+      10.6  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      10.7  Finance verifies the budget code and confirms available funds before approval is granted.
+      10.8  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      10.9  Approved requests are executed within five business days unless a different timeline is agreed.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Records for this procedure are retained for seven years.
+
+13.11 INCIDENT RESPONSE
+    Procedure owner: Procurement
+    Review cycle: every 6 months
+    Target completion: 3 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how incident response is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      11.1  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      11.2  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      11.3  The requester submits the request form in the internal portal with all required attachments.
+      11.4  The owning department checks the request against policy and records any exception in the tracker.
+      11.5  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      11.6  Security reviews any request that touches customer data, credentials or production systems.
+      11.7  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      11.8  The owner records completion evidence in the register and closes the ticket.
+      11.9  Legal reviews contractual or regulatory aspects where a third party is involved.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.12 CHANGE MANAGEMENT
+    Procedure owner: Legal
+    Review cycle: every 12 months
+    Target completion: 2 business days
+    Approval threshold: USD 1000
+
+    Purpose:
+      This procedure defines how change management is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      12.1  The requester submits the request form in the internal portal with all required attachments.
+      12.2  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      12.3  Legal reviews contractual or regulatory aspects where a third party is involved.
+      12.4  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      12.5  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      12.6  Finance verifies the budget code and confirms available funds before approval is granted.
+      12.7  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      12.8  The owning department checks the request against policy and records any exception in the tracker.
+      12.9  The owner records completion evidence in the register and closes the ticket.
+
+    Notes:
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Records for this procedure are retained for seven years.
+      - Exceptions require written approval from the procedure owner and are logged.
+
+13.13 DISASTER RECOVERY TEST
+    Procedure owner: Legal
+    Review cycle: every 12 months
+    Target completion: 3 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how disaster recovery test is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      13.1  The requester submits the request form in the internal portal with all required attachments.
+      13.2  Legal reviews contractual or regulatory aspects where a third party is involved.
+      13.3  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      13.4  Approved requests are executed within five business days unless a different timeline is agreed.
+      13.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      13.6  The owner records completion evidence in the register and closes the ticket.
+      13.7  The owning department checks the request against policy and records any exception in the tracker.
+      13.8  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      13.9  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.14 DATA RETENTION AND DELETION
+    Procedure owner: Operations
+    Review cycle: every 6 months
+    Target completion: 10 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how data retention and deletion is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      14.1  The request is routed automatically to the line manager for first-level review within two business days.
+      14.2  Finance verifies the budget code and confirms available funds before approval is granted.
+      14.3  The owner records completion evidence in the register and closes the ticket.
+      14.4  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      14.5  The requester submits the request form in the internal portal with all required attachments.
+      14.6  Legal reviews contractual or regulatory aspects where a third party is involved.
+      14.7  Approved requests are executed within five business days unless a different timeline is agreed.
+      14.8  The owning department checks the request against policy and records any exception in the tracker.
+      14.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.15 CUSTOMER DATA REQUEST (DSAR)
+    Procedure owner: People & Culture
+    Review cycle: every 18 months
+    Target completion: 2 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how customer data request (dsar) is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      15.1  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      15.2  Security reviews any request that touches customer data, credentials or production systems.
+      15.3  The owner records completion evidence in the register and closes the ticket.
+      15.4  The owning department checks the request against policy and records any exception in the tracker.
+      15.5  The request is routed automatically to the line manager for first-level review within two business days.
+      15.6  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      15.7  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      15.8  Finance verifies the budget code and confirms available funds before approval is granted.
+      15.9  Findings from audits are reported to the Risk Committee and tracked until resolved.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.16 SOFTWARE LICENSE RENEWAL
+    Procedure owner: Finance
+    Review cycle: every 6 months
+    Target completion: 2 business days
+    Approval threshold: USD 1000
+
+    Purpose:
+      This procedure defines how software license renewal is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      16.1  The requester submits the request form in the internal portal with all required attachments.
+      16.2  The owning department checks the request against policy and records any exception in the tracker.
+      16.3  The owner records completion evidence in the register and closes the ticket.
+      16.4  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      16.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      16.6  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      16.7  Security reviews any request that touches customer data, credentials or production systems.
+      16.8  Approved requests are executed within five business days unless a different timeline is agreed.
+      16.9  Findings from audits are reported to the Risk Committee and tracked until resolved.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.17 CONFERENCE ATTENDANCE
+    Procedure owner: Operations
+    Review cycle: every 6 months
+    Target completion: 3 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how conference attendance is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      17.1  The request is routed automatically to the line manager for first-level review within two business days.
+      17.2  The owning department checks the request against policy and records any exception in the tracker.
+      17.3  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      17.4  The owner records completion evidence in the register and closes the ticket.
+      17.5  Legal reviews contractual or regulatory aspects where a third party is involved.
+      17.6  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      17.7  Finance verifies the budget code and confirms available funds before approval is granted.
+      17.8  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      17.9  Approved requests are executed within five business days unless a different timeline is agreed.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.18 REMOTE WORK REQUEST
+    Procedure owner: Legal
+    Review cycle: every 18 months
+    Target completion: 3 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how remote work request is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      18.1  Legal reviews contractual or regulatory aspects where a third party is involved.
+      18.2  Finance verifies the budget code and confirms available funds before approval is granted.
+      18.3  The requester submits the request form in the internal portal with all required attachments.
+      18.4  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      18.5  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      18.6  The owning department checks the request against policy and records any exception in the tracker.
+      18.7  Security reviews any request that touches customer data, credentials or production systems.
+      18.8  The request is routed automatically to the line manager for first-level review within two business days.
+      18.9  A quarterly audit samples closed tickets to verify that the procedure was followed.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Exceptions require written approval from the procedure owner and are logged.
+
+13.19 PARENTAL LEAVE REQUEST
+    Procedure owner: Procurement
+    Review cycle: every 6 months
+    Target completion: 2 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how parental leave request is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      19.1  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      19.2  Legal reviews contractual or regulatory aspects where a third party is involved.
+      19.3  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      19.4  The owning department checks the request against policy and records any exception in the tracker.
+      19.5  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      19.6  Approved requests are executed within five business days unless a different timeline is agreed.
+      19.7  The request is routed automatically to the line manager for first-level review within two business days.
+      19.8  The owner records completion evidence in the register and closes the ticket.
+      19.9  The requester submits the request form in the internal portal with all required attachments.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.20 GRIEVANCE HANDLING
+    Procedure owner: Procurement
+    Review cycle: every 12 months
+    Target completion: 10 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how grievance handling is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      20.1  The requester submits the request form in the internal portal with all required attachments.
+      20.2  Approved requests are executed within five business days unless a different timeline is agreed.
+      20.3  The owner records completion evidence in the register and closes the ticket.
+      20.4  Legal reviews contractual or regulatory aspects where a third party is involved.
+      20.5  The owning department checks the request against policy and records any exception in the tracker.
+      20.6  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      20.7  The request is routed automatically to the line manager for first-level review within two business days.
+      20.8  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      20.9  Findings from audits are reported to the Risk Committee and tracked until resolved.
+
+    Notes:
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Records for this procedure are retained for seven years.
+
+13.21 WHISTLEBLOWER REPORT HANDLING
+    Procedure owner: Procurement
+    Review cycle: every 12 months
+    Target completion: 2 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how whistleblower report handling is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      21.1  Legal reviews contractual or regulatory aspects where a third party is involved.
+      21.2  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      21.3  Security reviews any request that touches customer data, credentials or production systems.
+      21.4  Finance verifies the budget code and confirms available funds before approval is granted.
+      21.5  The owning department checks the request against policy and records any exception in the tracker.
+      21.6  The request is routed automatically to the line manager for first-level review within two business days.
+      21.7  Approved requests are executed within five business days unless a different timeline is agreed.
+      21.8  The requester submits the request form in the internal portal with all required attachments.
+      21.9  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+      - Records for this procedure are retained for seven years.
+
+13.22 INTERNAL TRANSFER
+    Procedure owner: Facilities
+    Review cycle: every 12 months
+    Target completion: 5 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how internal transfer is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      22.1  The owner records completion evidence in the register and closes the ticket.
+      22.2  The requester submits the request form in the internal portal with all required attachments.
+      22.3  Approved requests are executed within five business days unless a different timeline is agreed.
+      22.4  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      22.5  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      22.6  Legal reviews contractual or regulatory aspects where a third party is involved.
+      22.7  The owning department checks the request against policy and records any exception in the tracker.
+      22.8  Security reviews any request that touches customer data, credentials or production systems.
+      22.9  Finance verifies the budget code and confirms available funds before approval is granted.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.23 CONTRACTOR ENGAGEMENT
+    Procedure owner: Legal
+    Review cycle: every 12 months
+    Target completion: 2 business days
+    Approval threshold: USD 1000
+
+    Purpose:
+      This procedure defines how contractor engagement is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      23.1  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      23.2  The owner records completion evidence in the register and closes the ticket.
+      23.3  Approved requests are executed within five business days unless a different timeline is agreed.
+      23.4  The owning department checks the request against policy and records any exception in the tracker.
+      23.5  The request is routed automatically to the line manager for first-level review within two business days.
+      23.6  Security reviews any request that touches customer data, credentials or production systems.
+      23.7  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      23.8  The requester submits the request form in the internal portal with all required attachments.
+      23.9  Findings from audits are reported to the Risk Committee and tracked until resolved.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.24 INTELLECTUAL PROPERTY DISCLOSURE
+    Procedure owner: IT Services
+    Review cycle: every 6 months
+    Target completion: 7 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how intellectual property disclosure is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      24.1  Approved requests are executed within five business days unless a different timeline is agreed.
+      24.2  Finance verifies the budget code and confirms available funds before approval is granted.
+      24.3  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      24.4  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      24.5  Legal reviews contractual or regulatory aspects where a third party is involved.
+      24.6  Security reviews any request that touches customer data, credentials or production systems.
+      24.7  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      24.8  The requester submits the request form in the internal portal with all required attachments.
+      24.9  The request is routed automatically to the line manager for first-level review within two business days.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.25 OPEN SOURCE CONTRIBUTION APPROVAL
+    Procedure owner: Finance
+    Review cycle: every 12 months
+    Target completion: 7 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how open source contribution approval is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      25.1  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      25.2  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      25.3  The owning department checks the request against policy and records any exception in the tracker.
+      25.4  Finance verifies the budget code and confirms available funds before approval is granted.
+      25.5  The requester submits the request form in the internal portal with all required attachments.
+      25.6  Approved requests are executed within five business days unless a different timeline is agreed.
+      25.7  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      25.8  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      25.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.26 SECURITY AWARENESS TRAINING
+    Procedure owner: Finance
+    Review cycle: every 12 months
+    Target completion: 2 business days
+    Approval threshold: USD 2500
+
+    Purpose:
+      This procedure defines how security awareness training is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      26.1  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      26.2  The owner records completion evidence in the register and closes the ticket.
+      26.3  Approved requests are executed within five business days unless a different timeline is agreed.
+      26.4  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      26.5  Legal reviews contractual or regulatory aspects where a third party is involved.
+      26.6  The requester submits the request form in the internal portal with all required attachments.
+      26.7  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      26.8  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      26.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.27 PHISHING REPORT HANDLING
+    Procedure owner: Finance
+    Review cycle: every 12 months
+    Target completion: 5 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how phishing report handling is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      27.1  The owning department checks the request against policy and records any exception in the tracker.
+      27.2  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      27.3  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      27.4  The request is routed automatically to the line manager for first-level review within two business days.
+      27.5  Legal reviews contractual or regulatory aspects where a third party is involved.
+      27.6  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      27.7  Finance verifies the budget code and confirms available funds before approval is granted.
+      27.8  Approved requests are executed within five business days unless a different timeline is agreed.
+      27.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.28 OFFICE ACCESS BADGE ISSUE
+    Procedure owner: IT Services
+    Review cycle: every 24 months
+    Target completion: 3 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how office access badge issue is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      28.1  Approved requests are executed within five business days unless a different timeline is agreed.
+      28.2  Legal reviews contractual or regulatory aspects where a third party is involved.
+      28.3  Security reviews any request that touches customer data, credentials or production systems.
+      28.4  The request is routed automatically to the line manager for first-level review within two business days.
+      28.5  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      28.6  The owner records completion evidence in the register and closes the ticket.
+      28.7  Finance verifies the budget code and confirms available funds before approval is granted.
+      28.8  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      28.9  The owning department checks the request against policy and records any exception in the tracker.
+
+    Notes:
+      - Service level: 95% of requests are processed within the stated timelines.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - This procedure is reviewed annually by the owner and updated when regulations change.
+
+13.29 EMERGENCY EVACUATION
+    Procedure owner: Finance
+    Review cycle: every 12 months
+    Target completion: 7 business days
+    Approval threshold: USD 5000
+
+    Purpose:
+      This procedure defines how emergency evacuation is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      29.1  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+      29.2  The owning department checks the request against policy and records any exception in the tracker.
+      29.3  Approved requests are executed within five business days unless a different timeline is agreed.
+      29.4  The owner records completion evidence in the register and closes the ticket.
+      29.5  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      29.6  A quarterly audit samples closed tickets to verify that the procedure was followed.
+      29.7  The requester submits the request form in the internal portal with all required attachments.
+      29.8  Finance verifies the budget code and confirms available funds before approval is granted.
+      29.9  Security reviews any request that touches customer data, credentials or production systems.
+
+    Notes:
+      - Records for this procedure are retained for seven years.
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+13.30 MEDIA AND PRESS INQUIRY
+    Procedure owner: IT Services
+    Review cycle: every 24 months
+    Target completion: 5 business days
+    Approval threshold: USD 500
+
+    Purpose:
+      This procedure defines how media and press inquiry is requested, reviewed, approved and recorded at Northwind Dynamics so that outcomes are consistent, auditable and fair across all offices.
+
+    Steps:
+      30.1  The requester submits the request form in the internal portal with all required attachments.
+      30.2  The requester is notified of the decision by email and the ticket is updated with the outcome.
+      30.3  Findings from audits are reported to the Risk Committee and tracked until resolved.
+      30.4  The owning department checks the request against policy and records any exception in the tracker.
+      30.5  Finance verifies the budget code and confirms available funds before approval is granted.
+      30.6  Approved requests are executed within five business days unless a different timeline is agreed.
+      30.7  Security reviews any request that touches customer data, credentials or production systems.
+      30.8  The request is routed automatically to the line manager for first-level review within two business days.
+      30.9  If the request exceeds the stated threshold, it is escalated to the department VP for approval.
+
+    Notes:
+      - Exceptions require written approval from the procedure owner and are logged.
+      - Records for this procedure are retained for seven years.
+      - Service level: 95% of requests are processed within the stated timelines.
+
+======================================================================
+14. POLICY CHANGE NOTICES
+======================================================================
+
+Notices are listed in no particular order. Only notices dated 2025-01-01 or later are in force.
+
+NOTICE 001  Date: 2025-12-14  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 002  Date: 2025-11-18  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 003  Date: 2025-10-21  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 004  Date: 2025-09-19  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 005  Date: 2025-08-02  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 006  Date: 2025-07-28  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 007  Date: 2025-06-21  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 008  Date: 2025-05-10  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 009  Date: 2025-04-18  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 010  Date: 2025-03-24  Subject: Security Incident Reporting Window
+    Summary: HR and the policy owner reviewed the security incident reporting window guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 011  Date: 2025-02-24  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 012  Date: 2025-01-01  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 013  Date: 2024-12-03  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 014  Date: 2024-11-23  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 015  Date: 2024-10-25  Subject: Security Incident Reporting Window
+    Summary: HR and the policy owner reviewed the security incident reporting window guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 016  Date: 2024-09-04  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 017  Date: 2024-08-12  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 018  Date: 2024-07-03  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 019  Date: 2024-06-07  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 020  Date: 2024-05-05  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 021  Date: 2024-04-25  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 022  Date: 2024-03-12  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 023  Date: 2024-02-14  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 024  Date: 2024-01-13  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: None, for information only.
+
+NOTICE 025  Date: 2023-12-02  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 026  Date: 2023-11-04  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 027  Date: 2023-10-05  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 028  Date: 2023-09-22  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 029  Date: 2023-08-19  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 030  Date: 2023-07-24  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 031  Date: 2023-06-19  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 032  Date: 2023-05-02  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 033  Date: 2023-04-21  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 034  Date: 2023-03-13  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 035  Date: 2023-02-16  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 036  Date: 2023-01-26  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 037  Date: 2025-12-08  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 038  Date: 2025-11-23  Subject: Security Incident Reporting Window
+    Summary: HR and the policy owner reviewed the security incident reporting window guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 039  Date: 2025-10-26  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 040  Date: 2025-09-10  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 041  Date: 2025-08-09  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 042  Date: 2025-07-16  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 043  Date: 2025-06-26  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 044  Date: 2025-05-07  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 045  Date: 2025-04-14  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 046  Date: 2025-03-09  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 047  Date: 2025-02-01  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 048  Date: 2025-01-07  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 049  Date: 2024-12-14  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 050  Date: 2024-11-02  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 051  Date: 2024-10-24  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: None, for information only.
+
+NOTICE 052  Date: 2024-09-12  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: None, for information only.
+
+NOTICE 053  Date: 2024-08-14  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 054  Date: 2024-07-16  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 055  Date: 2024-06-28  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 056  Date: 2024-05-25  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 057  Date: 2024-04-02  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 058  Date: 2024-03-08  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 059  Date: 2024-02-28  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 060  Date: 2024-01-16  Subject: Training Budget
+    Summary: HR and the policy owner reviewed the training budget guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: None, for information only.
+
+NOTICE 061  Date: 2023-12-02  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 062  Date: 2023-11-11  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 063  Date: 2023-10-27  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 064  Date: 2023-09-11  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: None, for information only.
+
+NOTICE 065  Date: 2023-08-25  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 066  Date: 2023-07-12  Subject: Training Budget
+    Summary: HR and the policy owner reviewed the training budget guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 067  Date: 2023-06-10  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 068  Date: 2023-05-22  Subject: Security Incident Reporting Window
+    Summary: HR and the policy owner reviewed the security incident reporting window guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 069  Date: 2023-04-26  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 070  Date: 2023-03-21  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: None, for information only.
+
+NOTICE 071  Date: 2023-02-28  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 072  Date: 2023-01-19  Subject: Security Incident Reporting Window
+    Summary: HR and the policy owner reviewed the security incident reporting window guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 073  Date: 2025-12-08  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: None, for information only.
+
+NOTICE 074  Date: 2025-11-17  Subject: Hotel Nightly Cap
+    Summary: HR and the policy owner reviewed the hotel nightly cap guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 075  Date: 2025-10-14  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: None, for information only.
+
+NOTICE 076  Date: 2025-09-03  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 077  Date: 2025-08-09  Subject: Training Budget
+    Summary: HR and the policy owner reviewed the training budget guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 078  Date: 2025-07-04  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 079  Date: 2025-06-11  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 080  Date: 2025-05-23  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 081  Date: 2025-04-07  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 082  Date: 2025-03-05  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 083  Date: 2025-02-12  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 084  Date: 2025-01-25  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 085  Date: 2024-12-02  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 086  Date: 2024-11-19  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 087  Date: 2024-10-15  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 088  Date: 2024-09-08  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 089  Date: 2024-08-18  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: None, for information only.
+
+NOTICE 090  Date: 2024-07-15  Subject: Expense Approval Limits
+    Summary: HR and the policy owner reviewed the expense approval limits guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 091  Date: 2024-06-03  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 092  Date: 2024-05-22  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 093  Date: 2024-04-28  Subject: Overtime Approval
+    Summary: HR and the policy owner reviewed the overtime approval guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 094  Date: 2024-03-19  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 095  Date: 2024-02-28  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 096  Date: 2024-01-03  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 097  Date: 2023-12-02  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: None, for information only.
+
+NOTICE 098  Date: 2023-11-03  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: None, for information only.
+
+NOTICE 099  Date: 2023-10-13  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: None, for information only.
+
+NOTICE 100  Date: 2023-09-08  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: None, for information only.
+
+NOTICE 101  Date: 2023-08-12  Subject: Parental Leave
+    Summary: HR and the policy owner reviewed the parental leave guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 102  Date: 2023-07-08  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 103  Date: 2023-06-10  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: None, for information only.
+
+NOTICE 104  Date: 2023-05-23  Subject: Vendor Gift Limit
+    Summary: HR and the policy owner reviewed the vendor gift limit guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 105  Date: 2023-04-19  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 106  Date: 2023-03-19  Subject: Home Office Stipend
+    Summary: HR and the policy owner reviewed the home office stipend guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 107  Date: 2023-02-28  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 108  Date: 2023-01-26  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 109  Date: 2025-12-28  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 110  Date: 2025-11-16  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: None, for information only.
+
+NOTICE 111  Date: 2025-10-24  Subject: Public Holiday Calendar
+    Summary: HR and the policy owner reviewed the public holiday calendar guidance and published clarifications in handbook version 4.2.
+    Impact: All employees.
+    Action required: None, for information only.
+
+NOTICE 112  Date: 2025-09-28  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 113  Date: 2025-08-28  Subject: Remote Work Allowance
+    Summary: HR and the policy owner reviewed the remote work allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+NOTICE 114  Date: 2025-07-24  Subject: Training Budget
+    Summary: HR and the policy owner reviewed the training budget guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 115  Date: 2025-06-22  Subject: Travel Class Rules
+    Summary: HR and the policy owner reviewed the travel class rules guidance and published clarifications in handbook version 4.2.
+    Impact: Employees in Europe and Africa.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 116  Date: 2025-05-13  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: Non-exempt employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 117  Date: 2025-04-07  Subject: Annual Leave Carry-Over
+    Summary: HR and the policy owner reviewed the annual leave carry-over guidance and published clarifications in handbook version 4.2.
+    Impact: New hires.
+    Action required: Update local procedures before the next quarter.
+
+NOTICE 118  Date: 2025-03-21  Subject: Password Rotation
+    Summary: HR and the policy owner reviewed the password rotation guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Managers must brief their teams within 2 weeks.
+
+NOTICE 119  Date: 2025-02-08  Subject: On-Call Allowance
+    Summary: HR and the policy owner reviewed the on-call allowance guidance and published clarifications in handbook version 4.2.
+    Impact: Managers only.
+    Action required: None, for information only.
+
+NOTICE 120  Date: 2025-01-24  Subject: Device Encryption Requirement
+    Summary: HR and the policy owner reviewed the device encryption requirement guidance and published clarifications in handbook version 4.2.
+    Impact: Remote employees.
+    Action required: Acknowledge in the HR portal within 30 days.
+
+-- END OF DOCUMENT --
