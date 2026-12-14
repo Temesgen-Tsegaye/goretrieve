@@ -18,6 +18,14 @@ type BlockSink interface {
 	WriteBlock(ctx context.Context, block document.ContentBlock) error
 }
 
+// ArtifactSink is implemented by sinks that can also persist parser-native
+// artifacts such as Docling JSON, markdown renderings or extracted image
+// assets. Names are slash-separated paths relative to the document's sidecar
+// directory; implementations must reject paths that escape it.
+type ArtifactSink interface {
+	WriteArtifact(ctx context.Context, name string, data []byte) error
+}
+
 // EmitFunc adapts a function to the BlockSink interface.
 type EmitFunc func(context.Context, document.ContentBlock) error
 
