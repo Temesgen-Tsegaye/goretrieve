@@ -22,10 +22,12 @@ func TestBuild(t *testing.T) {
 		t.Errorf("Parser(basic): %v", err)
 	}
 
-	// Advanced and Docling resolve by name but have no factory yet.
-	if _, err := reg.Parser("advanced"); err == nil {
-		t.Error("Parser(advanced) should report no factory")
+	// Advanced is wired and instantiable.
+	if _, err := reg.Parser("advanced"); err != nil {
+		t.Errorf("Parser(advanced): %v", err)
 	}
+
+	// Docling resolves by name but has no factory yet.
 	if _, err := reg.Parser("docling"); err == nil {
 		t.Error("Parser(docling) should report no factory")
 	}

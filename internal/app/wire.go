@@ -4,6 +4,7 @@ package app
 
 import (
 	"goretrieve/internal/parser"
+	"goretrieve/internal/parser/advanced"
 	"goretrieve/internal/parser/basic"
 )
 
@@ -16,9 +17,13 @@ func Build(cfg parser.Config) (*parser.Registry, error) {
 			spec.Factory = func() (parser.Parser, error) {
 				return basic.New(cfg.Limits), nil
 			}
-		case "advanced", "docling":
-			// Implemented in later stages; routing still resolves these names
-			// correctly, but instantiating them reports "no factory".
+		case "advanced":
+			spec.Factory = func() (parser.Parser, error) {
+				return advanced.New(cfg.Limits), nil
+			}
+		case "docling":
+			// Implemented in a later stage; routing still resolves the name
+			// but instantiating it reports "no factory".
 			spec.Factory = nil
 		}
 		if err := reg.Register(spec); err != nil {
