@@ -35,7 +35,7 @@ func (e *emitter) write(blk document.ContentBlock, page int) error {
 	blk.ID = e.req.DocID + "#" + strconv.Itoa(e.seq)
 	blk.Source = &document.SourceRef{
 		Engine:      "docling",
-		Path:        e.req.FilePath,
+		Path:        e.req.OriginalPath(),
 		Page:        page,
 		Sequence:    e.seq,
 		ElementPath: "docling",
@@ -238,7 +238,7 @@ func (e *emitter) metadata(parseFormat string, pages int) *document.Metadata {
 	}
 	return &document.Metadata{
 		DocID:       e.req.DocID,
-		Path:        e.req.FilePath,
+		Path:        e.req.OriginalPath(),
 		Engine:      "docling",
 		ParseFormat: parseFormat,
 		PageCount:   e.pageCount,

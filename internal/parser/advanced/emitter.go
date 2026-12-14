@@ -63,7 +63,7 @@ func (e *emitter) write(blk document.ContentBlock) error {
 	src := *blk.Source
 	src.Engine = "advanced"
 	if src.Path == "" {
-		src.Path = e.req.FilePath
+		src.Path = e.req.OriginalPath()
 	}
 	if src.Page == 0 {
 		src.Page = e.page
@@ -265,7 +265,7 @@ func (e *emitter) finish() (*document.Metadata, error) {
 	ext, _ := parser.ExtensionOf(e.req.FilePath)
 	return &document.Metadata{
 		DocID:       e.req.DocID,
-		Path:        e.req.FilePath,
+		Path:        e.req.OriginalPath(),
 		Engine:      "advanced",
 		ParseFormat: "structured",
 		PageCount:   e.pageCount,

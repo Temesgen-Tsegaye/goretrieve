@@ -41,8 +41,19 @@ func (s *CollectSink) WriteBlock(_ context.Context, b document.ContentBlock) err
 // ParseRequest describes a single document to parse.
 type ParseRequest struct {
 	FilePath string
-	DocID    string
-	Options  map[string]any // engine-specific overrides (OCR, page range, ...)
+	// SourcePath is the original path when FilePath points to a converted or
+	// temporary copy. Provenance and metadata use SourcePath when set.
+	SourcePath string
+	DocID      string
+	Options    map[string]any // engine-specific overrides (OCR, page range, ...)
+}
+
+// OriginalPath returns the path used for provenance and metadata.
+func (r ParseRequest) OriginalPath() string {
+	if r.SourcePath != "" {
+		return r.SourcePath
+	}
+	return r.FilePath
 }
 
 // Parser extracts content from a document. It writes content blocks to sink as

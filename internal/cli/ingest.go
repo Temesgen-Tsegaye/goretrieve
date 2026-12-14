@@ -5,10 +5,12 @@ import (
 	"io"
 	"sync"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"goretrieve/internal/app"
+	"goretrieve/internal/convert"
 	"goretrieve/internal/ingest"
 )
 
@@ -23,6 +25,9 @@ func newIngestCommand() *cobra.Command {
 		overwrite  bool
 		dryRun     bool
 		workers    int
+
+		convertLegacy   bool
+		libreofficePath string
 	)
 
 	cmd := &cobra.Command{
@@ -60,6 +65,23 @@ func newIngestCommand() *cobra.Command {
 			}
 			if cmd.Flags().Changed("fallback") {
 				opts.Fallback = &fallback
+			}
+
+			useConverter := cfg.Converter.Enabled || libreofficePath != ""
+			if cmd.Flags().Changed("convert-legacy") {
+				useConverter = convertLegacy || libreofficePath != ""
+			}
+			if useConverter {
+				bin := cfg.Converter.Path
+				if libreofficePath != "" {
+					bin = libreofficePath
+				}
+				timeout := time.Duration(cfg.Converter.TimeoutSeconds) * time.Second
+				conv, err := convert.New(bin, timeout)
+				if err != nil {
+					return err
+				}
+				opts.LegacyConverter = conv
 			}
 
 			out := cmd.OutOrStdout()
@@ -105,6 +127,8 @@ func newIngestCommand() *cobra.Command {
 	flags.BoolVarP(&recursive, "recursive", "r", false, "walk directory inputs recursively")
 	flags.BoolVar(&overwrite, "overwrite", false, "replace existing output files")
 	flags.BoolVar(&dryRun, "dry-run", false, "show parser selection without parsing or writing")
+	flags.BoolVar(&convertLegacy, "convert-legacy", false, "convert .doc/.ppt/.xls/.rtf with LibreOffice before routing")
+	flags.StringVar(&libreofficePath, "libreoffice", "", "path to the soffice/libreoffice binary (enables legacy conversion)")
 	return cmd
 }
 

@@ -8,12 +8,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"goretrieve/internal/convert"
 	"goretrieve/internal/parser"
 )
+
+// LegacyConverter converts legacy Office files to a modern format. Convert
+// returns the converted path and a cleanup function.
+type LegacyConverter interface {
+	Convert(ctx context.Context, src string) (string, func(), error)
+}
 
 // Options configures an ingest run.
 type Options struct {
@@ -38,6 +47,8 @@ type Options struct {
 	// DocID generates a document id from an absolute file path. Defaults to
 	// DefaultDocID.
 	DocID func(absPath string) string
+	// LegacyConverter, when set, converts .doc/.ppt/.xls/.rtf before routing.
+	LegacyConverter LegacyConverter
 	// OnResult, when set, is called as each file completes. It may be called
 	// concurrently when Workers > 1.
 	OnResult func(Result)
@@ -67,16 +78,17 @@ func New(opts Options) (*Orchestrator, error) {
 
 // Result describes the outcome for one input file.
 type Result struct {
-	File         string        `json:"file"`
-	DocID        string        `json:"doc_id,omitempty"`
-	Parser       string        `json:"parser,omitempty"`
-	Reason       string        `json:"reason,omitempty"`
-	Output       string        `json:"output,omitempty"`
-	MetadataPath string        `json:"metadata_path,omitempty"`
-	Blocks       int           `json:"blocks,omitempty"`
-	CharCount    int64         `json:"char_count,omitempty"`
-	Duration     time.Duration `json:"-"`
-	Err          error         `json:"-"`
+	File          string        `json:"file"`
+	DocID         string        `json:"doc_id,omitempty"`
+	Parser        string        `json:"parser,omitempty"`
+	Reason        string        `json:"reason,omitempty"`
+	ConvertedFrom string        `json:"converted_from,omitempty"`
+	Output        string        `json:"output,omitempty"`
+	MetadataPath  string        `json:"metadata_path,omitempty"`
+	Blocks        int           `json:"blocks,omitempty"`
+	CharCount     int64         `json:"char_count,omitempty"`
+	Duration      time.Duration `json:"-"`
+	Err           error         `json:"-"`
 }
 
 // DurationMS exposes the duration for JSON summaries.
@@ -120,8 +132,22 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 
 	if o.opts.DryRun {
 		for _, f := range files {
-			sel, selErr := o.opts.Registry.Resolve(f.path, selectOpts)
-			res := Result{File: f.path, Parser: sel.Parser, Reason: sel.Reason}
+			parsePath := f.path
+			origExt := ""
+			if o.opts.LegacyConverter != nil {
+				if ext, extErr := parser.ExtensionOf(f.path); extErr == nil && convert.IsLegacyExt(ext) {
+					if target, ok := convert.TargetExt(ext); ok {
+						parsePath = strings.TrimSuffix(f.path, filepath.Ext(f.path)) + "." + target
+						origExt = ext
+					}
+				}
+			}
+			sel, selErr := o.opts.Registry.Resolve(parsePath, selectOpts)
+			reason := sel.Reason
+			if origExt != "" {
+				reason = strings.TrimSpace(reason + " (will convert from ." + origExt + ")")
+			}
+			res := Result{File: f.path, Parser: sel.Parser, Reason: reason}
 			if selErr != nil {
 				res.Err = selErr
 			}
@@ -171,8 +197,31 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 		return res
 	}
 
-	sel, err := o.opts.Registry.Resolve(f.path, selectOpts)
+	parsePath := f.path
+	sourcePath := ""
+	origExt := ""
+	if o.opts.LegacyConverter != nil {
+		if ext, extErr := parser.ExtensionOf(f.path); extErr == nil && convert.IsLegacyExt(ext) {
+			converted, cleanup, convErr := o.opts.LegacyConverter.Convert(ctx, f.path)
+			if convErr != nil {
+				res.Err = fmt.Errorf("convert legacy file: %w", convErr)
+				return res
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+			parsePath = converted
+			sourcePath = f.path
+			origExt = ext
+			res.ConvertedFrom = f.path
+		}
+	}
+
+	sel, err := o.opts.Registry.Resolve(parsePath, selectOpts)
 	res.Parser, res.Reason = sel.Parser, sel.Reason
+	if origExt != "" {
+		res.Reason = strings.TrimSpace(res.Reason + " (converted from ." + origExt + ")")
+	}
 	if err != nil {
 		res.Err = err
 		return res
@@ -191,7 +240,11 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	}
 	defer w.abort()
 
-	meta, err := p.Parse(ctx, parser.ParseRequest{FilePath: f.path, DocID: res.DocID}, w)
+	meta, err := p.Parse(ctx, parser.ParseRequest{
+		FilePath:   parsePath,
+		SourcePath: sourcePath,
+		DocID:      res.DocID,
+	}, w)
 	if err != nil {
 		res.Err = err
 		return res

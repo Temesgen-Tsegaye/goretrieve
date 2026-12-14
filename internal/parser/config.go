@@ -9,11 +9,12 @@ import (
 
 // Config is the parser configuration loaded from YAML (rag.yaml).
 type Config struct {
-	Default  string            `yaml:"default" json:"default"`
-	Routing  map[string]string `yaml:"routing" json:"routing"` // ".ext" -> engine
-	Fallback FallbackConfig    `yaml:"fallback" json:"fallback"`
-	Limits   LimitsConfig      `yaml:"limits" json:"limits"`
-	Docling  DoclingConfig     `yaml:"docling" json:"docling"`
+	Default   string            `yaml:"default" json:"default"`
+	Routing   map[string]string `yaml:"routing" json:"routing"` // ".ext" -> engine
+	Fallback  FallbackConfig    `yaml:"fallback" json:"fallback"`
+	Limits    LimitsConfig      `yaml:"limits" json:"limits"`
+	Docling   DoclingConfig     `yaml:"docling" json:"docling"`
+	Converter ConverterConfig   `yaml:"converter" json:"converter"`
 }
 
 // FallbackConfig controls whether routing silently falls back to a lower
@@ -51,6 +52,14 @@ type DoclingConfig struct {
 	MaxResponseBytes int64 `yaml:"max_response_bytes" json:"max_response_bytes"`
 	// Options are passed through to Docling's ConvertDocumentsOptions.
 	Options map[string]any `yaml:"options" json:"options"`
+}
+
+// ConverterConfig configures the optional LibreOffice converter for legacy
+// binary Office formats (.doc/.ppt/.xls/.rtf).
+type ConverterConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	Path           string `yaml:"path" json:"path"` // empty searches PATH
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
 }
 
 // Default returns the recommended routing configuration. Text, code, config and
@@ -102,6 +111,9 @@ func Default() Config {
 			TimeoutSeconds:     300,
 			PollIntervalMillis: 1000,
 			MaxResponseBytes:   256 << 20, // 256 MiB
+		},
+		Converter: ConverterConfig{
+			TimeoutSeconds: 120,
 		},
 	}
 }
@@ -157,5 +169,10 @@ func (c *Config) normalize() {
 	}
 	if c.Docling.MaxResponseBytes <= 0 {
 		c.Docling.MaxResponseBytes = 256 << 20
+	}
+
+	c.Converter.Path = strings.TrimSpace(c.Converter.Path)
+	if c.Converter.TimeoutSeconds <= 0 {
+		c.Converter.TimeoutSeconds = 120
 	}
 }

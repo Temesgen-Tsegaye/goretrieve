@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -264,5 +265,152 @@ func TestDefaultDocIDStable(t *testing.T) {
 	}
 	if !strings.HasPrefix(a, "doc_") || len(a) != len("doc_")+16 {
 		t.Errorf("id = %q", a)
+	}
+}
+
+type fakeConverter struct {
+	target  string
+	err     error
+	calls   int
+	cleaned bool
+}
+
+func (f *fakeConverter) Convert(context.Context, string) (string, func(), error) {
+	f.calls++
+	if f.err != nil {
+		return "", nil, f.err
+	}
+	return f.target, func() { f.cleaned = true }, nil
+}
+
+func writeDocx(t *testing.T, path string) string {
+	t.Helper()
+	doc := `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+		`<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p>` +
+		`<w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>`
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunConvertsLegacyWithOriginalProvenance(t *testing.T) {
+	dir := t.TempDir()
+	src := writeFile(t, filepath.Join(dir, "legacy.doc"), "old binary")
+	docx := writeDocx(t, filepath.Join(t.TempDir(), "converted.docx"))
+	fc := &fakeConverter{target: docx}
+
+	orch := newOrch(t, parser.Default(), filepath.Join(dir, "out"), func(o *Options) {
+		o.LegacyConverter = fc
+	})
+	results, err := orch.Run(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Err != nil {
+		t.Fatalf("result err = %v", results[0].Err)
+	}
+	if fc.calls != 1 {
+		t.Errorf("converter calls = %d", fc.calls)
+	}
+	if results[0].Parser != "advanced" || results[0].ConvertedFrom != src {
+		t.Errorf("result = %+v", results[0])
+	}
+	if !strings.Contains(results[0].Reason, "converted from .doc") {
+		t.Errorf("reason = %q", results[0].Reason)
+	}
+
+	blocks := readBlocks(t, results[0].Output)
+	if len(blocks) != 2 || blocks[0].Type != document.TypeHeading {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	if blocks[0].Source.Path != src || blocks[1].Source.Path != src {
+		t.Errorf("block provenance = %q, %q; want %q", blocks[0].Source.Path, blocks[1].Source.Path, src)
+	}
+	meta := readMeta(t, results[0].MetadataPath)
+	if meta.Path != src || meta.Engine != "advanced" {
+		t.Errorf("meta = %+v", meta)
+	}
+	if !fc.cleaned {
+		t.Error("conversion cleanup was not called")
+	}
+}
+
+func TestRunConverterFailure(t *testing.T) {
+	dir := t.TempDir()
+	src := writeFile(t, filepath.Join(dir, "legacy.doc"), "old binary")
+	out := filepath.Join(dir, "out")
+	fc := &fakeConverter{err: errors.New("broken converter")}
+
+	orch := newOrch(t, parser.Default(), out, func(o *Options) { o.LegacyConverter = fc })
+	results, err := orch.Run(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Err == nil || !strings.Contains(results[0].Err.Error(), "broken converter") {
+		t.Fatalf("err = %v", results[0].Err)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".jsonl") {
+			t.Errorf("leftover output %q", e.Name())
+		}
+	}
+}
+
+func TestRunDoesNotConvertModernFiles(t *testing.T) {
+	dir := t.TempDir()
+	src := writeFile(t, filepath.Join(dir, "a.txt"), "text")
+	fc := &fakeConverter{target: filepath.Join(dir, "never.docx")}
+
+	orch := newOrch(t, parser.Default(), filepath.Join(dir, "out"), func(o *Options) { o.LegacyConverter = fc })
+	results, err := orch.Run(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Err != nil || results[0].Parser != "basic" {
+		t.Fatalf("result = %+v", results[0])
+	}
+	if fc.calls != 0 {
+		t.Errorf("converter called for non-legacy file")
+	}
+}
+
+func TestRunDryRunPlansLegacyConversion(t *testing.T) {
+	dir := t.TempDir()
+	src := writeFile(t, filepath.Join(dir, "legacy.doc"), "old binary")
+	fc := &fakeConverter{target: "unused"}
+
+	orch := newOrch(t, parser.Default(), filepath.Join(dir, "out"), func(o *Options) {
+		o.DryRun = true
+		o.LegacyConverter = fc
+	})
+	results, err := orch.Run(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Parser != "advanced" || !strings.Contains(results[0].Reason, "will convert from .doc") {
+		t.Errorf("plan = %+v", results[0])
+	}
+	if fc.calls != 0 {
+		t.Errorf("dry-run converted files")
 	}
 }

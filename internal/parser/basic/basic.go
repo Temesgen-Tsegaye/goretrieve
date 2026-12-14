@@ -280,7 +280,7 @@ func (e *emitter) emit(s string) error {
 		Content: s,
 		Source: &document.SourceRef{
 			Engine:      "basic",
-			Path:        e.req.FilePath,
+			Path:        e.req.OriginalPath(),
 			Page:        e.page,
 			Sequence:    e.seq,
 			ElementPath: e.element,
@@ -294,7 +294,7 @@ func (e *emitter) metadata() *document.Metadata {
 	ext, _ := parser.ExtensionOf(e.req.FilePath)
 	return &document.Metadata{
 		DocID:       e.req.DocID,
-		Path:        e.req.FilePath,
+		Path:        e.req.OriginalPath(),
 		Engine:      "basic",
 		ParseFormat: "raw",
 		CharCount:   e.charCount,

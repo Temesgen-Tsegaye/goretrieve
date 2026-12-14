@@ -35,6 +35,9 @@ func TestDefault(t *testing.T) {
 	if cfg.Docling.MaxResponseBytes != 256<<20 {
 		t.Errorf("Docling.MaxResponseBytes = %d", cfg.Docling.MaxResponseBytes)
 	}
+	if cfg.Converter.Enabled || cfg.Converter.TimeoutSeconds != 120 {
+		t.Errorf("Converter = %+v", cfg.Converter)
+	}
 }
 
 func TestLoadNormalizes(t *testing.T) {

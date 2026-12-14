@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"goretrieve/internal/document"
 )
 
 func runCLI(t *testing.T, args ...string) (string, error) {
@@ -101,5 +105,128 @@ func TestVersionCommand(t *testing.T) {
 	}
 	if strings.TrimSpace(got) != "test-version" {
 		t.Errorf("version = %q", got)
+	}
+}
+
+func writeDocxFixture(t *testing.T, path string) string {
+	t.Helper()
+	doc := `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+		`<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Converted Title</w:t></w:r></w:p>` +
+		`<w:p><w:r><w:t>Converted body</w:t></w:r></w:p></w:body></w:document>`
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeFakeSoffice(t *testing.T) string {
+	t.Helper()
+	script := `#!/bin/sh
+outdir=""
+target=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --outdir) outdir="$2"; shift 2 ;;
+    --convert-to) target="$2"; shift 2 ;;
+    -*) shift ;;
+    *) src="$1"; shift ;;
+  esac
+done
+stem=$(basename "$src")
+stem=${stem%.*}
+cp "$FAKE_DOCX" "$outdir/$stem.$target"
+`
+	path := filepath.Join(t.TempDir(), "soffice")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestIngestConvertsLegacyFile(t *testing.T) {
+	dir := t.TempDir()
+	docx := writeDocxFixture(t, filepath.Join(t.TempDir(), "converted.docx"))
+	t.Setenv("FAKE_DOCX", docx)
+	script := writeFakeSoffice(t)
+
+	src := filepath.Join(dir, "legacy.doc")
+	if err := os.WriteFile(src, []byte("old binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+
+	got, err := runCLI(t, "ingest", "--output", out, "--libreoffice", script, src)
+	if err != nil {
+		t.Fatalf("execute: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, "1 file(s): 1 ok") {
+		t.Errorf("output = %q", got)
+	}
+
+	files, err := filepath.Glob(filepath.Join(out, "*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("jsonl files = %v, err = %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block document.ContentBlock
+	if err := json.Unmarshal(bytes.SplitN(data, []byte("\n"), 2)[0], &block); err != nil {
+		t.Fatal(err)
+	}
+	if block.Type != document.TypeHeading || block.Content != "Converted Title" {
+		t.Errorf("block = %+v", block)
+	}
+	if block.Source == nil || block.Source.Path != src {
+		t.Errorf("source path = %+v, want %q", block.Source, src)
+	}
+
+	metaFiles, err := filepath.Glob(filepath.Join(out, "*.meta.json"))
+	if err != nil || len(metaFiles) != 1 {
+		t.Fatalf("meta files = %v, err = %v", metaFiles, err)
+	}
+	metaData, err := os.ReadFile(metaFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta document.Metadata
+	if err := json.Unmarshal(metaData, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Path != src || meta.Engine != "advanced" {
+		t.Errorf("meta = %+v", meta)
+	}
+}
+
+func TestIngestDryRunWithLegacyConverter(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FAKE_DOCX", writeDocxFixture(t, filepath.Join(t.TempDir(), "converted.docx")))
+	script := writeFakeSoffice(t)
+	src := filepath.Join(dir, "legacy.doc")
+	if err := os.WriteFile(src, []byte("old binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := runCLI(t, "ingest", "--dry-run", "--libreoffice", script, src)
+	if err != nil {
+		t.Fatalf("execute: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, "advanced") || !strings.Contains(got, "will convert from .doc") {
+		t.Errorf("plan = %q", got)
 	}
 }
