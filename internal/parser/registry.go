@@ -65,6 +65,17 @@ func (r *Registry) Engines() []string {
 	return names
 }
 
+// Extensions returns a copy of the extensions an engine supports.
+func (r *Registry) Extensions(name string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	spec, ok := r.engines[name]
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), spec.Extensions...)
+}
+
 // Supports reports whether engine name supports the given extension.
 func (r *Registry) Supports(name, ext string) bool {
 	r.mu.RLock()
