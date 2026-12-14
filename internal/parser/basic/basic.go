@@ -69,12 +69,13 @@ func (b *Basic) Parse(ctx context.Context, req parser.ParseRequest, sink parser.
 	case ext == "xml":
 		e.element = "xml"
 		err = b.emitXML(ctx, e, f)
-	case ext == "pdf":
-		err = b.emitPDF(ctx, e, f, size)
+	case ext == "pdf" || ext == "docx" || ext == "pptx" || ext == "xlsx" || ext == "epub":
+		e.element = "docling"
+		err = b.emitLibrary(ctx, e, ext, f)
+	case isODF(ext):
+		err = b.emitZipXML(ctx, e, ext, f)
 	case parser.IsPlainText(ext):
 		err = b.emitText(ctx, e, f)
-	case isZipXML(ext):
-		err = b.emitZipXML(ctx, e, ext, f)
 	default:
 		if parser.BasicSupports(ext) {
 			return nil, &parser.NotImplementedError{Parser: "basic", Ext: ext, Path: req.FilePath}
@@ -218,6 +219,7 @@ type emitter struct {
 	sink      parser.BlockSink
 	element   string
 	page      int
+	pageCount int
 	maxBlock  int
 	builder   strings.Builder
 	dirty     bool
@@ -273,6 +275,9 @@ func (e *emitter) emit(s string) error {
 	if err := e.ctx.Err(); err != nil {
 		return err
 	}
+	if e.page > e.pageCount {
+		e.pageCount = e.page
+	}
 	e.charCount += int64(utf8.RuneCountInString(s))
 	blk := document.ContentBlock{
 		ID:      e.req.DocID + "#" + strconv.Itoa(e.seq),
@@ -297,6 +302,7 @@ func (e *emitter) metadata() *document.Metadata {
 		Path:        e.req.OriginalPath(),
 		Engine:      "basic",
 		ParseFormat: "raw",
+		PageCount:   e.pageCount,
 		CharCount:   e.charCount,
 		Extra:       map[string]any{"extension": ext},
 	}

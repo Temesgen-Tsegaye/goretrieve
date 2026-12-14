@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	gd "github.com/unitedrhino/docling"
 
@@ -86,6 +87,9 @@ func (a *Advanced) parseLibrary(ctx context.Context, req parser.ParseRequest, si
 
 	doc, err := parseLibraryDocument(ext, req.FilePath, data, a.limits)
 	if err != nil {
+		if ext == "pdf" && strings.Contains(err.Error(), "content is empty") {
+			return nil, &parser.NoTextError{Path: req.FilePath, Format: "pdf"}
+		}
 		return nil, fmt.Errorf("advanced: %s: %w", req.FilePath, err)
 	}
 	items := gd.ToContentList(doc, "goretrieve")

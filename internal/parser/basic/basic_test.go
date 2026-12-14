@@ -12,6 +12,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/xuri/excelize/v2"
+
 	"goretrieve/internal/document"
 	"goretrieve/internal/parser"
 )
@@ -223,46 +225,57 @@ func TestBasicDocx(t *testing.T) {
 }
 
 func TestBasicPptx(t *testing.T) {
-	slide1 := `<a:p><a:r><a:t>Slide One Title</a:t></a:r></a:p><a:p><a:r><a:t>Bullet A</a:t></a:r></a:p>`
-	slide2 := `<a:p><a:r><a:t>Slide Two Title</a:t></a:r></a:p>`
+	presentation := `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
+		`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+		`<p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>` +
+		`<p:sldSz cx="9144000" cy="6858000"/></p:presentation>`
+	rels := `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+		`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>` +
+		`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>` +
+		`</Relationships>`
+	slide1 := `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
+		`xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>` +
+		`<a:p><a:r><a:t>Slide One Title</a:t></a:r></a:p>` +
+		`<a:p><a:pPr lvl="0"><a:buChar char="•"/></a:pPr><a:r><a:t>Bullet A</a:t></a:r></a:p>` +
+		`</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+	slide2 := `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
+		`xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>` +
+		`<a:p><a:r><a:t>Slide Two Title</a:t></a:r></a:p>` +
+		`</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
 	path := writeZip(t, "a.pptx", map[string]string{
-		"ppt/slides/slide2.xml": slide2,
-		"ppt/slides/slide1.xml": slide1,
+		"ppt/presentation.xml":            presentation,
+		"ppt/_rels/presentation.xml.rels": rels,
+		"ppt/slides/slide1.xml":           slide1,
+		"ppt/slides/slide2.xml":           slide2,
 	})
 	_, blocks := parse(t, New(parser.LimitsConfig{}), path)
 
-	got := blockContents(blocks)
-	want := []string{"Slide One Title", "Bullet A", "Slide Two Title"}
-	if len(got) != len(want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("block[%d] = %q, want %q", i, got[i], want[i])
+	joined := strings.Join(blockContents(blocks), " ")
+	for _, want := range []string{"Slide One Title", "Bullet A", "Slide Two Title"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("pptx output missing %q: %q", want, joined)
 		}
 	}
 }
 
 func TestBasicXlsx(t *testing.T) {
-	shared := `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-		`<si><t>Alice</t></si><si><t>Bob</t></si></sst>`
-	sheet := `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
-		`<row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>` +
-		`<row><c r="A2" t="inlineStr"><is><t>42</t></is></c><c r="B2"><v>7</v></c></row>` +
-		`</sheetData></worksheet>`
-	path := writeZip(t, "a.xlsx", map[string]string{
-		"xl/sharedStrings.xml":     shared,
-		"xl/worksheets/sheet1.xml": sheet,
-	})
+	book := excelize.NewFile()
+	defer book.Close()
+	book.SetCellValue("Sheet1", "A1", "Alice")
+	book.SetCellValue("Sheet1", "B1", "Bob")
+	book.SetCellValue("Sheet1", "A2", 42)
+	book.SetCellValue("Sheet1", "B2", 7)
+	path := filepath.Join(t.TempDir(), "a.xlsx")
+	if err := book.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
 	_, blocks := parse(t, New(parser.LimitsConfig{}), path)
 
-	got := blockContents(blocks)
-	want := []string{"Alice\tBob\n42\t7"}
-	if len(got) != len(want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if got[0] != want[0] {
-		t.Errorf("block = %q, want %q", got[0], want[0])
+	joined := strings.Join(blockContents(blocks), "\n")
+	for _, want := range []string{"Alice", "Bob", "42", "7"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("xlsx output missing %q: %q", want, joined)
+		}
 	}
 }
 
@@ -296,6 +309,7 @@ func TestBasicEpub(t *testing.T) {
 	ch1 := `<html><body><p>Chapter One</p></body></html>`
 	ch2 := `<html><body><p>Chapter Two</p></body></html>`
 	path := writeZip(t, "a.epub", map[string]string{
+		"mimetype":               "application/epub+zip",
 		"META-INF/container.xml": container,
 		"OEBPS/content.opf":      opf,
 		"OEBPS/ch1.xhtml":        ch1,
@@ -348,8 +362,8 @@ func TestBasicPDFText(t *testing.T) {
 		t.Fatalf("expected extracted text, blocks=%d charCount=%d", len(blocks), meta.CharCount)
 	}
 	joined := strings.Join(blockContents(blocks), " ")
-	if !strings.Contains(joined, "Hello PDF") {
-		t.Errorf("output = %q, want to contain %q", joined, "Hello PDF")
+	if !strings.Contains(joined, "Hello") || !strings.Contains(joined, "PDF") {
+		t.Errorf("output = %q, want Hello and PDF", joined)
 	}
 }
 

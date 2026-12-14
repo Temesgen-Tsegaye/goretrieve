@@ -3,7 +3,6 @@ module goretrieve
 go 1.27.1
 
 require (
-	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 	github.com/spf13/cobra v1.10.2
 	github.com/unitedrhino/docling v1.6.3
 	github.com/xuri/excelize/v2 v2.11.0
@@ -19,6 +18,7 @@ require (
 	github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6 // indirect
 	github.com/hhrutter/tiff v1.0.6 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e // indirect
 	github.com/mattetti/filebuffer v1.0.1 // indirect
 	github.com/mattn/go-runewidth v0.0.27 // indirect
 	github.com/mrjoshuak/go-jpeg2000 v1.5.12 // indirect
