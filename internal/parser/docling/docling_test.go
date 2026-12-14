@@ -82,6 +82,9 @@ func successJSON(w http.ResponseWriter) {
 
 func newTestParser(t *testing.T, cfg parser.DoclingConfig) *Parser {
 	t.Helper()
+	if cfg.CacheDir == "" {
+		cfg.CacheDir = t.TempDir()
+	}
 	p, err := New(cfg, parser.LimitsConfig{})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -150,11 +153,14 @@ func TestDoclingSync(t *testing.T) {
 		t.Errorf("uploaded bytes differ: got %d, want %d", len(decoded), len(content))
 	}
 	formats, ok := gotOptions["to_formats"].([]any)
-	if !ok || len(formats) != 1 || formats[0] != "json" {
+	if !ok || len(formats) != 2 || formats[0] != "json" || formats[1] != "md" {
 		t.Errorf("to_formats = %#v", gotOptions["to_formats"])
 	}
-	if gotOptions["include_images"] != false {
+	if gotOptions["include_images"] != true {
 		t.Errorf("include_images = %#v", gotOptions["include_images"])
+	}
+	if gotOptions["image_export_mode"] != "embedded" {
+		t.Errorf("image_export_mode = %#v", gotOptions["image_export_mode"])
 	}
 
 	if meta.Engine != "docling" || meta.ParseFormat != "structured" || meta.PageCount != 2 || meta.CharCount == 0 {
@@ -402,5 +408,114 @@ func TestTableRowsFromCells(t *testing.T) {
 	}
 	if len(rows) != 1 || strings.Join(rows[0], ",") != "A,1" {
 		t.Fatalf("rows = %v", rows)
+	}
+}
+
+type artifactSink struct {
+	parser.CollectSink
+	artifacts map[string][]byte
+}
+
+func (s *artifactSink) WriteArtifact(_ context.Context, name string, data []byte) error {
+	if s.artifacts == nil {
+		s.artifacts = map[string][]byte{}
+	}
+	s.artifacts[name] = append([]byte(nil), data...)
+	return nil
+}
+
+func TestDoclingArtifactsAndImages(t *testing.T) {
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	doc := `{
+	  "body": {"children": [{"$ref": "#/texts/0"}, {"$ref": "#/pictures/0"}]},
+	  "texts": [{"self_ref": "#/texts/0", "label": "text", "text": "Hello"}],
+	  "pictures": [{"self_ref": "#/pictures/0", "label": "picture",
+	    "image": {"uri": "data:image/png;base64,` + png + `", "mimetype": "image/png"}}],
+	  "pages": {"1": {}}
+	}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"document":{"json_content":%s,"md_content":"Hello"},"status":"success"}`, doc)
+	}))
+	defer srv.Close()
+
+	path := writeFile(t, "a.pdf", []byte("%PDF fake"))
+	p := newTestParser(t, parser.DoclingConfig{Endpoint: srv.URL, Mode: "sync"})
+	sink := &artifactSink{}
+	meta, err := p.Parse(context.Background(), parser.ParseRequest{FilePath: path, DocID: "doc1"}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.PageCount != 1 {
+		t.Errorf("PageCount = %d", meta.PageCount)
+	}
+	if len(sink.Blocks) != 2 || sink.Blocks[1].Type != document.TypeImage {
+		t.Fatalf("blocks = %+v", sink.Blocks)
+	}
+	if src, _ := sink.Blocks[1].Meta["src"].(string); !strings.HasPrefix(src, "assets/image-") {
+		t.Errorf("image src = %q", src)
+	}
+	if len(sink.artifacts["docling.json"]) == 0 || len(sink.artifacts["document.md"]) == 0 {
+		t.Errorf("artifacts = %v", sink.artifacts)
+	}
+	var asset []byte
+	for name, data := range sink.artifacts {
+		if strings.HasPrefix(name, "assets/image-") {
+			asset = data
+		}
+	}
+	if !strings.HasPrefix(string(asset), "\x89PNG") {
+		t.Errorf("image asset missing or invalid")
+	}
+}
+
+func TestDoclingFormulaBecomesEquation(t *testing.T) {
+	doc := `{"body":{"children":[{"$ref":"#/texts/0"}]},` +
+		`"texts":[{"self_ref":"#/texts/0","label":"formula","text":"E=mc^2"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"document":{"json_content":%s},"status":"success"}`, doc)
+	}))
+	defer srv.Close()
+
+	path := writeFile(t, "a.pdf", []byte("%PDF fake"))
+	p := newTestParser(t, parser.DoclingConfig{Endpoint: srv.URL, Mode: "sync"})
+	sink := &parser.CollectSink{}
+	_, err := p.Parse(context.Background(), parser.ParseRequest{FilePath: path, DocID: "d"}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.Blocks) != 1 || sink.Blocks[0].Type != document.TypeEquation {
+		t.Fatalf("blocks = %+v", sink.Blocks)
+	}
+}
+
+func TestDoclingCacheReusesResponse(t *testing.T) {
+	path := writeFile(t, "cached.pdf", []byte("%PDF cache-v1"))
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		successJSON(w)
+	}))
+	defer srv.Close()
+
+	cfg := parser.DoclingConfig{
+		Endpoint:         srv.URL,
+		Mode:             "sync",
+		CacheEnabled:     true,
+		CacheDir:         cacheDir,
+		MaxResponseBytes: 1 << 20,
+	}
+	parseDoc(t, newTestParser(t, cfg), path)
+	parseDoc(t, newTestParser(t, cfg), path)
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("server hits = %d, want 1 (cache hit)", got)
+	}
+
+	if err := os.WriteFile(path, []byte("%PDF cache-v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	parseDoc(t, newTestParser(t, cfg), path)
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("server hits = %d, want 2 after content change", got)
 	}
 }

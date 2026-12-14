@@ -6,6 +6,7 @@ package docling
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -43,6 +44,7 @@ func (p *Parser) Parse(ctx context.Context, req parser.ParseRequest, sink parser
 	if p.limits.MaxFileBytes > 0 && st.Size() > p.limits.MaxFileBytes {
 		return nil, &parser.TooLargeError{Path: req.FilePath, Size: st.Size(), Limit: p.limits.MaxFileBytes}
 	}
+	artifacts, _ := sink.(parser.ArtifactSink)
 	if p.limits.MaxBlocks > 0 {
 		sink = &parser.LimitingSink{Inner: sink, MaxBlocks: p.limits.MaxBlocks}
 	}
@@ -51,12 +53,25 @@ func (p *Parser) Parse(ctx context.Context, req parser.ParseRequest, sink parser
 	if err != nil {
 		return nil, err
 	}
-	return p.emit(ctx, req, sink, conv)
+	return p.emit(ctx, req, sink, artifacts, conv)
 }
 
-func (p *Parser) emit(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, conv *conversion) (*document.Metadata, error) {
-	e := newEmitter(ctx, req, sink, p.maxBlockBytes())
+func (p *Parser) emit(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, artifacts parser.ArtifactSink, conv *conversion) (*document.Metadata, error) {
+	e := newEmitter(ctx, req, sink, p.maxBlockBytes(), artifacts)
 	format := "structured"
+
+	if artifacts != nil {
+		if len(conv.Raw) > 0 {
+			if err := artifacts.WriteArtifact(ctx, "docling.json", conv.Raw); err != nil {
+				return nil, err
+			}
+		}
+		if strings.TrimSpace(conv.Markdown) != "" {
+			if err := artifacts.WriteArtifact(ctx, "document.md", []byte(conv.Markdown)); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	if conv.Document != nil && conv.Document.hasContent() {
 		if err := emitDocument(ctx, e, conv.Document); err != nil {
@@ -146,7 +161,7 @@ func emitText(e *emitter, idx *docIndex, t *Text) error {
 	case "code":
 		return e.code(text, t.CodeLanguage, page)
 	case "formula":
-		return e.code(text, "latex", page)
+		return e.equation(text, page)
 	}
 
 	meta := map[string]any{}
@@ -197,6 +212,24 @@ func emitPicture(e *emitter, idx *docIndex, pic *Picture) error {
 		src = pic.Image.URI
 		if pic.Image.Mimetype != "" {
 			meta["mimetype"] = pic.Image.Mimetype
+		}
+	}
+	if strings.HasPrefix(src, "data:") {
+		if e.artifacts != nil {
+			mime, data, ok := decodeImageDataURI(src)
+			if ok {
+				name := fmt.Sprintf("assets/image-%04d.%s", e.seq, imageExt(mime))
+				if err := e.artifacts.WriteArtifact(e.ctx, name, data); err != nil {
+					return err
+				}
+				src = name
+				meta["mimetype"] = mime
+			} else {
+				src = ""
+			}
+		} else {
+			meta["embedded_image"] = true
+			src = ""
 		}
 	}
 	if caption == "" && src == "" {

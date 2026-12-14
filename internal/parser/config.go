@@ -51,6 +51,11 @@ type DoclingConfig struct {
 	PollIntervalMillis int `yaml:"poll_interval_ms" json:"poll_interval_ms"`
 	// MaxResponseBytes bounds the Docling JSON response. Zero uses the default.
 	MaxResponseBytes int64 `yaml:"max_response_bytes" json:"max_response_bytes"`
+	// CacheEnabled reuses successful Docling responses for identical inputs,
+	// endpoints and options. Defaults to true.
+	CacheEnabled bool `yaml:"cache_enabled" json:"cache_enabled"`
+	// CacheDir overrides the default user cache directory.
+	CacheDir string `yaml:"cache_dir" json:"cache_dir"`
 	// Options are passed through to Docling's ConvertDocumentsOptions.
 	Options map[string]any `yaml:"options" json:"options"`
 }
@@ -112,6 +117,7 @@ func Default() Config {
 			TimeoutSeconds:     300,
 			PollIntervalMillis: 1000,
 			MaxResponseBytes:   256 << 20, // 256 MiB
+			CacheEnabled:       true,
 		},
 		Converter: ConverterConfig{
 			TimeoutSeconds: 120,
@@ -163,6 +169,7 @@ func (c *Config) normalize() {
 
 	c.Docling.Endpoint = strings.TrimRight(strings.TrimSpace(c.Docling.Endpoint), "/")
 	c.Docling.Mode = strings.ToLower(strings.TrimSpace(c.Docling.Mode))
+	c.Docling.CacheDir = strings.TrimSpace(c.Docling.CacheDir)
 	if c.Docling.Mode == "" {
 		c.Docling.Mode = "sync"
 	}

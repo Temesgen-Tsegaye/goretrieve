@@ -2,6 +2,7 @@ package docling
 
 import (
 	"context"
+	"encoding/base64"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ type emitter struct {
 	ctx       context.Context
 	req       parser.ParseRequest
 	sink      parser.BlockSink
+	artifacts parser.ArtifactSink
 	maxBlock  int
 	seq       int
 	charCount int64
@@ -21,11 +23,11 @@ type emitter struct {
 	section   []string
 }
 
-func newEmitter(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, maxBlock int) *emitter {
+func newEmitter(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, maxBlock int, artifacts parser.ArtifactSink) *emitter {
 	if maxBlock <= 0 {
 		maxBlock = 1 << 20
 	}
-	return &emitter{ctx: ctx, req: req, sink: sink, maxBlock: maxBlock}
+	return &emitter{ctx: ctx, req: req, sink: sink, artifacts: artifacts, maxBlock: maxBlock}
 }
 
 func (e *emitter) write(blk document.ContentBlock, page int) error {
@@ -159,6 +161,16 @@ func (e *emitter) code(text, language string, page int) error {
 		}
 	}
 	return nil
+}
+
+func (e *emitter) equation(latex string, page int) error {
+	latex = strings.TrimSpace(latex)
+	if latex == "" {
+		return nil
+	}
+	return e.write(document.ContentBlock{
+		Type: document.TypeEquation, Content: latex, Language: "latex",
+	}, page)
 }
 
 func (e *emitter) table(headers []string, rows [][]string, caption string, meta map[string]any, page int) error {
@@ -297,4 +309,44 @@ func cloneMeta(in map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+func decodeImageDataURI(uri string) (mime string, data []byte, ok bool) {
+	if !strings.HasPrefix(uri, "data:") {
+		return "", nil, false
+	}
+	comma := strings.IndexByte(uri, ',')
+	if comma < 0 {
+		return "", nil, false
+	}
+	header := uri[len("data:"):comma]
+	if !strings.HasSuffix(header, ";base64") {
+		return "", nil, false
+	}
+	mime = strings.TrimSuffix(header, ";base64")
+	decoded, err := base64.StdEncoding.DecodeString(uri[comma+1:])
+	if err != nil {
+		return "", nil, false
+	}
+	return mime, decoded, true
+}
+
+func imageExt(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return "png"
+	case "image/jpeg", "image/jpg":
+		return "jpg"
+	case "image/gif":
+		return "gif"
+	case "image/webp":
+		return "webp"
+	case "image/bmp":
+		return "bmp"
+	case "image/tiff":
+		return "tiff"
+	case "image/svg+xml":
+		return "svg"
+	}
+	return "bin"
 }

@@ -2,7 +2,9 @@ package docling
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +41,8 @@ type client struct {
 	poll        time.Duration
 	maxResponse int64
 	options     map[string]any
+	cache       bool
+	cacheDir    string
 }
 
 func newClient(cfg parser.DoclingConfig) (*client, error) {
@@ -74,15 +78,27 @@ func newClient(cfg parser.DoclingConfig) (*client, error) {
 		maxResponse = defaultMaxResponse
 	}
 
-	options := make(map[string]any, len(cfg.Options)+2)
+	options := make(map[string]any, len(cfg.Options)+3)
 	for k, v := range cfg.Options {
 		options[k] = v
 	}
-	// The block mapper needs the DoclingDocument JSON, so this is not
-	// user-overridable.
-	options["to_formats"] = []string{"json"}
+	// The block mapper needs the DoclingDocument JSON and the markdown twin;
+	// both are fixed so downstream artifacts stay consistent.
+	options["to_formats"] = []string{"json", "md"}
 	if _, ok := options["include_images"]; !ok {
-		options["include_images"] = false
+		options["include_images"] = true
+	}
+	if _, ok := options["image_export_mode"]; !ok {
+		options["image_export_mode"] = "embedded"
+	}
+
+	cacheDir := strings.TrimSpace(cfg.CacheDir)
+	if cacheDir == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			cacheDir = filepath.Join(dir, "goretrieve", "docling")
+		} else {
+			cacheDir = filepath.Join(os.TempDir(), "goretrieve-docling")
+		}
 	}
 
 	return &client{
@@ -93,6 +109,8 @@ func newClient(cfg parser.DoclingConfig) (*client, error) {
 		poll:        poll,
 		maxResponse: maxResponse,
 		options:     options,
+		cache:       cfg.CacheEnabled,
+		cacheDir:    cacheDir,
 		httpClient:  &http.Client{Timeout: timeout},
 	}, nil
 }
@@ -101,35 +119,61 @@ type conversion struct {
 	Document *Document
 	Markdown string
 	Text     string
+	Raw      json.RawMessage
 }
 
 func (c *client) convert(ctx context.Context, path string) (*conversion, error) {
 	tctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
+	key, keyErr := c.cacheKey(path)
+	if keyErr == nil {
+		if cached, ok := c.loadCache(key); ok {
+			if conv, err := c.validate(cached, path); err == nil {
+				return conv, nil
+			}
+			c.removeCache(key)
+		}
+	}
+
+	resp, err := c.fetch(tctx, path)
+	if err != nil {
+		return nil, err
+	}
+	conv, err := c.validate(resp, path)
+	if err != nil {
+		return nil, err
+	}
+	if keyErr == nil {
+		c.storeCache(key, resp)
+	}
+	return conv, nil
+}
+
+func (c *client) fetch(ctx context.Context, path string) (*apiResponse, error) {
 	switch c.mode {
 	case "async":
-		return c.convertAsync(tctx, path)
+		return c.convertAsync(ctx, path)
 	case "auto":
-		conv, err := c.convertSync(tctx, path)
+		resp, err := c.convertSync(ctx, path)
 		if err != nil && isMissingEndpoint(err) {
-			return c.convertAsync(tctx, path)
+			return c.convertAsync(ctx, path)
 		}
-		return conv, err
+		return resp, err
 	default:
-		return c.convertSync(tctx, path)
+		return c.convertSync(ctx, path)
 	}
 }
 
-func (c *client) convertSync(ctx context.Context, path string) (*conversion, error) {
+func (c *client) convertSync(ctx context.Context, path string) (*apiResponse, error) {
 	var out apiResponse
 	if err := c.postConvert(ctx, "/v1/convert/source", path, &out); err != nil {
 		return nil, err
 	}
-	return c.validate(&out, path)
+	return &out, nil
 }
 
-func (c *client) convertAsync(ctx context.Context, path string) (*conversion, error) {
+func (c *client) convertAsync(ctx context.Context, path string) (*apiResponse, error) {
 	var task taskResponse
 	if err := c.postConvert(ctx, "/v1/convert/source/async", path, &task); err != nil {
 		return nil, err
@@ -145,7 +189,7 @@ func (c *client) convertAsync(ctx context.Context, path string) (*conversion, er
 			if err := c.getJSON(ctx, "/v1/result/"+url.PathEscape(task.TaskID), &out); err != nil {
 				return nil, err
 			}
-			return c.validate(&out, path)
+			return &out, nil
 		case "failure", "skipped", "cancelled":
 			return nil, fmt.Errorf("%w: status %q %s", ErrTaskFailed, task.TaskStatus, task.TaskMeta)
 		}
@@ -164,11 +208,91 @@ func (c *client) convertAsync(ctx context.Context, path string) (*conversion, er
 	}
 }
 
+func (c *client) cacheKey(path string) (string, error) {
+	if !c.cache {
+		return "", errors.New("cache disabled")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	options, err := json.Marshal(c.options)
+	if err != nil {
+		return "", err
+	}
+	h.Write([]byte{0})
+	io.WriteString(h, c.endpoint)
+	h.Write([]byte{0})
+	io.WriteString(h, c.apiKey)
+	h.Write([]byte{0})
+	h.Write(options)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (c *client) cachePath(key string) string {
+	return filepath.Join(c.cacheDir, key+".json")
+}
+
+func (c *client) loadCache(key string) (*apiResponse, bool) {
+	if !c.cache {
+		return nil, false
+	}
+	data, err := os.ReadFile(c.cachePath(key))
+	if err != nil {
+		return nil, false
+	}
+	var resp apiResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, false
+	}
+	return &resp, true
+}
+
+func (c *client) storeCache(key string, resp *apiResponse) {
+	if !c.cache {
+		return
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(c.cacheDir, 0o755); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(c.cacheDir, ".tmp-*")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return
+	}
+	_ = os.Chmod(tmp, 0o644)
+	if err := os.Rename(tmp, c.cachePath(key)); err != nil {
+		os.Remove(tmp)
+	}
+}
+
+func (c *client) removeCache(key string) {
+	os.Remove(c.cachePath(key))
+}
+
 type apiResponse struct {
 	Document struct {
-		JSONContent *Document `json:"json_content"`
-		Markdown    string    `json:"md_content"`
-		Text        string    `json:"text_content"`
+		JSONContent json.RawMessage `json:"json_content"`
+		Markdown    string          `json:"md_content"`
+		Text        string          `json:"text_content"`
 	} `json:"document"`
 	Status string            `json:"status"`
 	Errors []json.RawMessage `json:"errors"`
@@ -187,9 +311,16 @@ func (c *client) validate(resp *apiResponse, path string) (*conversion, error) {
 		return nil, fmt.Errorf("docling: conversion status %q: %s", resp.Status, errorsJSON(resp.Errors))
 	}
 	conv := &conversion{
-		Document: resp.Document.JSONContent,
 		Markdown: resp.Document.Markdown,
 		Text:     resp.Document.Text,
+		Raw:      resp.Document.JSONContent,
+	}
+	if len(conv.Raw) > 0 && string(conv.Raw) != "null" {
+		var doc Document
+		if err := json.Unmarshal(conv.Raw, &doc); err != nil {
+			return nil, fmt.Errorf("docling: decode DoclingDocument: %w", err)
+		}
+		conv.Document = &doc
 	}
 	if conv.Document == nil && strings.TrimSpace(conv.Text) == "" && strings.TrimSpace(conv.Markdown) == "" {
 		return nil, &parser.NoTextError{Path: path, Format: "docling"}
