@@ -2,7 +2,9 @@ package parser
 
 import (
 	"fmt"
+	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,47 @@ type EngineSpec struct {
 	Factory    func() (Parser, error)
 }
 
+type routingRule struct {
+	pattern string
+	engine  string
+}
+
+var parserHintRE = regexp.MustCompile(`\.\[([a-z0-9_-]+)\](\.[^.]+)$`)
+
+// FilenameHint returns the engine from a trailing ".[engine].ext" hint.
+func FilenameHint(file string) string {
+	base := filepath.Base(file)
+	m := parserHintRE.FindStringSubmatch(strings.ToLower(base))
+	if m == nil {
+		return ""
+	}
+	engine := m[1]
+	if i := strings.IndexByte(engine, '-'); i >= 0 {
+		engine = engine[:i]
+	}
+	return engine
+}
+
+func compileRules(specs []string) []routingRule {
+	out := make([]routingRule, 0, len(specs))
+	for _, spec := range specs {
+		pattern, engine, ok := strings.Cut(spec, ":")
+		if !ok {
+			continue
+		}
+		pattern = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pattern)), ".")
+		engine = strings.ToLower(strings.TrimSpace(engine))
+		if pattern == "" || engine == "" {
+			continue
+		}
+		if _, err := pathpkg.Match(pattern, "pdf"); err != nil {
+			continue
+		}
+		out = append(out, routingRule{pattern: pattern, engine: engine})
+	}
+	return out
+}
+
 // Registry holds engine specs, resolves file paths to engines, and lazily
 // instantiates parser instances.
 type Registry struct {
@@ -23,6 +66,7 @@ type Registry struct {
 	cfg     Config
 	engines map[string]*EngineSpec
 	parsers map[string]Parser
+	rules   []routingRule
 }
 
 // NewRegistry returns a Registry backed by cfg. Engine specs must be registered
@@ -33,6 +77,7 @@ func NewRegistry(cfg Config) *Registry {
 		cfg:     cfg,
 		engines: map[string]*EngineSpec{},
 		parsers: map[string]Parser{},
+		rules:   compileRules(cfg.Rules),
 	}
 }
 
@@ -159,13 +204,15 @@ func ExtensionOf(path string) (string, error) {
 //
 //  1. per-file override
 //  2. batch override (unless "auto")
-//  3. extension routing
-//  4. default parser
+//  3. filename hint (report.[engine].pdf)
+//  4. ordered routing rules (first matching pattern wins)
+//  5. exact extension routing
+//  6. default parser
 //
 // When fallback is enabled and the highest-precedence engine is unsupported or
-// unavailable, lower-precedence rules are tried in order. When fallback is
-// disabled, only the highest-precedence rule is considered and failures return
-// a clear error rather than silently switching engines.
+// unavailable, later rules are tried in order. When fallback is disabled, only
+// the highest-precedence rule is considered and failures return a clear error
+// rather than silently switching engines.
 func (r *Registry) Resolve(path string, opts SelectOptions) (Selection, error) {
 	ext, err := ExtensionOf(path)
 	if err != nil {
@@ -187,6 +234,14 @@ func (r *Registry) Resolve(path string, opts SelectOptions) (Selection, error) {
 	}
 	if opts.Parser != "" && opts.Parser != "auto" {
 		candidates = append(candidates, candidate{opts.Parser, "explicit batch override"})
+	}
+	if hint := FilenameHint(path); hint != "" {
+		candidates = append(candidates, candidate{hint, "filename hint"})
+	}
+	for _, rule := range r.rules {
+		if matched, _ := pathpkg.Match(rule.pattern, ext); matched {
+			candidates = append(candidates, candidate{rule.engine, "routing rule"})
+		}
 	}
 	if name, ok := r.cfg.Routing["."+ext]; ok {
 		candidates = append(candidates, candidate{name, "extension routing"})

@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Default   string            `yaml:"default" json:"default"`
 	Routing   map[string]string `yaml:"routing" json:"routing"` // ".ext" -> engine
+	Rules     []string          `yaml:"rules" json:"rules"`     // ordered "pattern:engine" rules
 	Fallback  FallbackConfig    `yaml:"fallback" json:"fallback"`
 	Limits    LimitsConfig      `yaml:"limits" json:"limits"`
 	Docling   DoclingConfig     `yaml:"docling" json:"docling"`
@@ -151,6 +152,10 @@ func (c *Config) normalize() {
 		norm[k] = strings.ToLower(strings.TrimSpace(v))
 	}
 	c.Routing = norm
+
+	for i, rule := range c.Rules {
+		c.Rules[i] = strings.TrimSpace(rule)
+	}
 
 	for i, s := range c.Docling.ExtraSuffixes {
 		c.Docling.ExtraSuffixes[i] = normalizeExt(s)

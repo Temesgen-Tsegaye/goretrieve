@@ -47,6 +47,9 @@ func TestLoadNormalizes(t *testing.T) {
 routing:
   pdf: docling
   .DOCX: advanced
+rules:
+  - "doc*:advanced"
+  - "*:basic"
 fallback:
   enabled: true
 docling:
@@ -79,6 +82,9 @@ docling:
 	}
 	if len(cfg.Docling.ExtraSuffixes) != 2 || cfg.Docling.ExtraSuffixes[0] != "doc" || cfg.Docling.ExtraSuffixes[1] != "ppt" {
 		t.Errorf("extra suffixes = %v, want [doc ppt]", cfg.Docling.ExtraSuffixes)
+	}
+	if len(cfg.Rules) != 2 || cfg.Rules[0] != "doc*:advanced" {
+		t.Errorf("rules = %v", cfg.Rules)
 	}
 }
 

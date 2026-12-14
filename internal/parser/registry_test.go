@@ -190,3 +190,79 @@ func TestResolveMatchesSpecExample(t *testing.T) {
 		t.Fatalf("got %q (%s), want docling (explicit batch override)", sel.Parser, sel.Reason)
 	}
 }
+
+func TestResolveFilenameHint(t *testing.T) {
+	reg := mustRegistry(t, doclingCfg())
+	sel, err := reg.Resolve("report.[advanced].pdf", SelectOptions{})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if sel.Parser != "advanced" || sel.Reason != "filename hint" {
+		t.Fatalf("got %q (%s), want advanced (filename hint)", sel.Parser, sel.Reason)
+	}
+	if got := FilenameHint("report.[advanced-P].docx"); got != "advanced" {
+		t.Errorf("FilenameHint = %q, want advanced", got)
+	}
+	if got := FilenameHint("report.pdf"); got != "" {
+		t.Errorf("FilenameHint = %q, want empty", got)
+	}
+}
+
+func TestResolveOrderedRules(t *testing.T) {
+	cfg := doclingCfg()
+	cfg.Rules = []string{
+		"doc*:advanced",
+		"pdf:advanced",
+		"*:basic",
+	}
+	reg := mustRegistry(t, cfg)
+
+	cases := []struct {
+		file, parser, reason string
+	}{
+		{"report.docx", "advanced", "routing rule"},
+		{"report.pdf", "advanced", "routing rule"},
+		{"notes.txt", "basic", "routing rule"},
+	}
+	for _, c := range cases {
+		sel, err := reg.Resolve(c.file, SelectOptions{})
+		if err != nil {
+			t.Errorf("resolve %s: %v", c.file, err)
+			continue
+		}
+		if sel.Parser != c.parser || sel.Reason != c.reason {
+			t.Errorf("%s = %q (%s), want %q (%s)", c.file, sel.Parser, sel.Reason, c.parser, c.reason)
+		}
+	}
+}
+
+func TestResolveRuleOrderAndFallback(t *testing.T) {
+	cfg := doclingCfg()
+	cfg.Rules = []string{"pdf:docling", "pdf:advanced", "*:basic"}
+	reg := mustRegistry(t, cfg)
+
+	sel, err := reg.Resolve("report.pdf", SelectOptions{})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if sel.Parser != "docling" {
+		t.Errorf("first matching rule = %q, want docling", sel.Parser)
+	}
+
+	cfg.Docling.Endpoint = ""
+	reg = mustRegistry(t, cfg)
+	_, err = reg.Resolve("report.pdf", SelectOptions{})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable with fallback off, got %v", err)
+	}
+
+	cfg.Fallback.Enabled = true
+	reg = mustRegistry(t, cfg)
+	sel, err = reg.Resolve("report.pdf", SelectOptions{})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if sel.Parser != "advanced" || sel.Reason != "routing rule (fallback)" {
+		t.Fatalf("got %q (%s), want advanced (routing rule (fallback))", sel.Parser, sel.Reason)
+	}
+}
