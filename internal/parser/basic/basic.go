@@ -291,7 +291,7 @@ func (e *emitter) emit(s string) error {
 }
 
 func (e *emitter) metadata() *document.Metadata {
-	ext, _ := parser.ExtensionOf(e.req.FilePath)
+	ext, _ := parser.ExtensionOf(e.req.OriginalPath())
 	return &document.Metadata{
 		DocID:       e.req.DocID,
 		Path:        e.req.OriginalPath(),

@@ -347,6 +347,33 @@ func TestDoclingNilSink(t *testing.T) {
 	}
 }
 
+func TestDoclingSourcePathProvenance(t *testing.T) {
+	path := writeFile(t, "a.pdf", []byte("%PDF fake"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		successJSON(w)
+	}))
+	defer srv.Close()
+
+	p := newTestParser(t, parser.DoclingConfig{Endpoint: srv.URL, Mode: "sync"})
+	sink := &parser.CollectSink{}
+	meta, err := p.Parse(context.Background(), parser.ParseRequest{
+		FilePath:   path,
+		SourcePath: "/original/report.pdf",
+		DocID:      "d",
+	}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Path != "/original/report.pdf" {
+		t.Errorf("meta path = %q", meta.Path)
+	}
+	for i, b := range sink.Blocks {
+		if b.Source.Path != "/original/report.pdf" {
+			t.Errorf("block[%d] path = %q", i, b.Source.Path)
+		}
+	}
+}
+
 func TestNewClientValidation(t *testing.T) {
 	if _, err := New(parser.DoclingConfig{}, parser.LimitsConfig{}); err == nil {
 		t.Error("empty endpoint should fail")

@@ -82,15 +82,6 @@ func xmlAttr(t xml.StartElement, name string) string {
 	return ""
 }
 
-func xmlAttrNS(t xml.StartElement, space, name string) string {
-	for _, a := range t.Attr {
-		if a.Name.Local == name && (space == "" || a.Name.Space == space) {
-			return a.Value
-		}
-	}
-	return ""
-}
-
 func headingLevelFromStyle(style string, outline int) int {
 	if outline > 0 {
 		if outline > 6 {

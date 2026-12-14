@@ -400,3 +400,25 @@ func TestBasicNilSink(t *testing.T) {
 		t.Fatal("expected error for nil sink")
 	}
 }
+
+func TestBasicSourcePathProvenance(t *testing.T) {
+	path := writeFile(t, "converted.txt", "hello")
+	sink := &parser.CollectSink{}
+	meta, err := New(parser.LimitsConfig{}).Parse(context.Background(), parser.ParseRequest{
+		FilePath:   path,
+		SourcePath: "/original/report.doc",
+		DocID:      "d",
+	}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Path != "/original/report.doc" {
+		t.Errorf("meta path = %q", meta.Path)
+	}
+	if meta.Extra["extension"] != "doc" {
+		t.Errorf("extra = %v", meta.Extra)
+	}
+	if len(sink.Blocks) != 1 || sink.Blocks[0].Source.Path != "/original/report.doc" {
+		t.Errorf("blocks = %+v", sink.Blocks)
+	}
+}

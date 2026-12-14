@@ -262,7 +262,7 @@ func (e *emitter) finish() (*document.Metadata, error) {
 	if err := e.flushTable(); err != nil {
 		return nil, err
 	}
-	ext, _ := parser.ExtensionOf(e.req.FilePath)
+	ext, _ := parser.ExtensionOf(e.req.OriginalPath())
 	return &document.Metadata{
 		DocID:       e.req.DocID,
 		Path:        e.req.OriginalPath(),

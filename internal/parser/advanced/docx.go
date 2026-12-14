@@ -56,7 +56,7 @@ func (a *Advanced) emitDocx(ctx context.Context, e *emitter, zr *zip.Reader) err
 			}
 		case xml.CharData:
 			if s.inText {
-				if s.inCell && s.tableDep == 1 {
+				if s.inCell {
 					s.cell.Write(t)
 				} else {
 					s.para.Write(t)
@@ -169,7 +169,7 @@ func (s *docxState) resetPara() {
 }
 
 func (s *docxState) writeInline(text string) {
-	if s.inCell && s.tableDep == 1 {
+	if s.inCell {
 		s.cell.WriteString(text)
 		return
 	}
@@ -184,7 +184,7 @@ func (s *docxState) endPara() error {
 		return nil
 	}
 
-	if s.inCell && s.tableDep == 1 {
+	if s.inCell {
 		if s.cell.Len() > 0 {
 			s.cell.WriteByte(' ')
 		}

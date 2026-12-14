@@ -321,6 +321,8 @@ func (h *htmlParser) flushCapture() error {
 		return h.e.listItem(normalizeSpace(text), level)
 	case document.TypeParagraph:
 		return h.e.paragraph(normalizeSpace(text))
+	case document.TypeCode:
+		return h.e.code(text, h.lang)
 	}
 	return nil
 }
