@@ -127,6 +127,137 @@ func TestRunWritesJSONLAndMetadata(t *testing.T) {
 	}
 }
 
+func TestRunWritesSidecarsAndAssets(t *testing.T) {
+	dir := t.TempDir()
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	src := writeFile(t, filepath.Join(dir, "a.md"),
+		"# Title\n\n![cat](data:image/png;base64,"+png+")\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n")
+	out := filepath.Join(dir, "out")
+
+	orch := newOrch(t, parser.Default(), out, nil)
+	results, err := orch.Run(context.Background(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Err != nil {
+		t.Fatalf("result err = %v", results[0].Err)
+	}
+	if results[0].SidecarPath == "" {
+		t.Fatal("SidecarPath is empty")
+	}
+	for _, name := range []string{
+		"blocks.jsonl", "meta.json", "tables.json", "drawings.json",
+		"docling.json", "document.md", "content_list.json",
+	} {
+		if _, err := os.Stat(filepath.Join(results[0].SidecarPath, name)); err != nil {
+			t.Errorf("missing sidecar %s: %v", name, err)
+		}
+	}
+	assets, err := filepath.Glob(filepath.Join(results[0].SidecarPath, "assets", "*"))
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("assets = %v, err = %v", assets, err)
+	}
+	asset, err := os.ReadFile(assets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(asset), "\x89PNG") {
+		t.Errorf("asset is not PNG data")
+	}
+
+	data, err := os.ReadFile(filepath.Join(results[0].SidecarPath, "blocks.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("sidecar blocks lines = %d, want 4\n%s", len(lines), data)
+	}
+	var head map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &head); err != nil {
+		t.Fatal(err)
+	}
+	if head["type"] != "meta" || head["blocks"] != float64(3) {
+		t.Errorf("sidecar meta = %v", head)
+	}
+
+	var tables struct {
+		Tables map[string]struct {
+			Content string `json:"content"`
+		} `json:"tables"`
+	}
+	tableData, err := os.ReadFile(filepath.Join(results[0].SidecarPath, "tables.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(tableData, &tables); err != nil {
+		t.Fatal(err)
+	}
+	if len(tables.Tables) != 1 {
+		t.Fatalf("tables = %+v", tables)
+	}
+	for _, tbl := range tables.Tables {
+		if !strings.Contains(tbl.Content, `"A"`) || !strings.Contains(tbl.Content, `"2"`) {
+			t.Errorf("table content = %s", tbl.Content)
+		}
+	}
+}
+
+func TestDocWriterEquationSidecar(t *testing.T) {
+	dir := t.TempDir()
+	w, err := newDocWriter(context.Background(), dir, "doc_eq", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.abort()
+	if err := w.WriteBlock(context.Background(), document.ContentBlock{
+		ID:      "doc_eq#0",
+		Type:    document.TypeEquation,
+		Content: "E=mc^2",
+		Source:  &document.SourceRef{Page: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.commit(&document.Metadata{
+		DocID:       "doc_eq",
+		Path:        "paper.docx",
+		Engine:      "advanced",
+		ParseFormat: "structured",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "doc_eq.parsed", "equations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eqs struct {
+		Equations map[string]struct {
+			Content string `json:"content"`
+			Format  string `json:"format"`
+		} `json:"equations"`
+	}
+	if err := json.Unmarshal(data, &eqs); err != nil {
+		t.Fatal(err)
+	}
+	eq, ok := eqs.Equations["doc_eq#0"]
+	if !ok || eq.Content != "E=mc^2" || eq.Format != "latex" {
+		t.Errorf("equations = %+v", eqs)
+	}
+}
+
+func TestDocWriterRejectsEscapingArtifact(t *testing.T) {
+	dir := t.TempDir()
+	w, err := newDocWriter(context.Background(), dir, "doc_bad", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.abort()
+	if err := w.WriteArtifact(context.Background(), "../escape.txt", []byte("x")); err == nil {
+		t.Fatal("expected invalid artifact path error")
+	}
+}
+
 func TestRunDirectoryRecursive(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "root.txt"), "root")
@@ -206,6 +337,9 @@ func TestRunOverwrite(t *testing.T) {
 	if _, err := orch.Run(context.Background(), []string{txt}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(out, DefaultDocID(mustAbs(t, txt))+".parsed")); err != nil {
+		t.Fatalf("sidecar missing after first run: %v", err)
+	}
 
 	orch = newOrch(t, parser.Default(), out, nil)
 	results, err := orch.Run(context.Background(), []string{txt})
@@ -228,6 +362,18 @@ func TestRunOverwrite(t *testing.T) {
 	if blocks := readBlocks(t, results[0].Output); len(blocks) != 1 {
 		t.Errorf("blocks = %+v", blocks)
 	}
+	if results[0].SidecarPath == "" {
+		t.Errorf("sidecar path missing after overwrite")
+	}
+}
+
+func mustAbs(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
 }
 
 func TestRunParserFailureLeavesNoOutput(t *testing.T) {
@@ -250,7 +396,8 @@ func TestRunParserFailureLeavesNoOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".jsonl") || strings.HasSuffix(e.Name(), ".meta.json") {
+		if strings.HasSuffix(e.Name(), ".jsonl") || strings.HasSuffix(e.Name(), ".meta.json") ||
+			strings.Contains(e.Name(), ".parsed") || strings.Contains(e.Name(), ".tmp") {
 			t.Errorf("leftover output %q", e.Name())
 		}
 	}

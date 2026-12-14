@@ -139,6 +139,9 @@ func printResult(w io.Writer, r ingest.Result) {
 	}
 	fmt.Fprintf(w, "ok    %s -> %s (%d blocks, %d chars) %s\n",
 		r.File, r.Parser, r.Blocks, r.CharCount, r.Output)
+	if r.SidecarPath != "" {
+		fmt.Fprintf(w, "      sidecar: %s\n", r.SidecarPath)
+	}
 }
 
 func printPlan(w io.Writer, results []ingest.Result) {

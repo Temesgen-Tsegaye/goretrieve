@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 
 	"goretrieve/internal/document"
 )
@@ -25,34 +28,56 @@ func ensureDir(dir string) error {
 }
 
 // docWriter streams blocks into a temporary JSONL file and metadata into a
-// temporary JSON file. Both are renamed into place only after parsing
-// succeeds, so failed runs do not leave partial outputs.
+// temporary JSON file. It also builds a LightRAG-style sidecar directory:
+//
+//	<doc_id>.parsed/blocks.jsonl       meta line + reconstructable content blocks
+//	<doc_id>.parsed/meta.json          document metadata
+//	<doc_id>.parsed/tables.json        table objects, when present
+//	<doc_id>.parsed/drawings.json      image objects, when present
+//	<doc_id>.parsed/equations.json     equations, when present
+//	<doc_id>.parsed/docling.json       raw structured parser document, when emitted
+//	<doc_id>.parsed/document.md        markdown rendering, when emitted
+//	<doc_id>.parsed/assets/...         extracted image bytes, when emitted
+//
+// Everything is written to temp paths and renamed only after parsing succeeds.
 type docWriter struct {
-	ctx context.Context
+	ctx       context.Context
+	overwrite bool
 
-	blockPath string
-	metaPath  string
-	blockTmp  string
-	metaTmp   string
+	blockPath  string
+	metaPath   string
+	sidecarDir string
+
+	blockTmp   string
+	metaTmp    string
+	sidecarTmp string
 
 	blockFile *os.File
 	metaFile  *os.File
 	buf       *bufio.Writer
 	enc       *json.Encoder
 
-	count      int
-	blockMoved bool
-	done       bool
+	tables    *jsonContainer
+	drawings  *jsonContainer
+	equations *jsonContainer
+
+	count        int
+	blockMoved   bool
+	metaMoved    bool
+	sidecarMoved bool
+	done         bool
 }
 
 func newDocWriter(ctx context.Context, dir, docID string, overwrite bool) (*docWriter, error) {
 	w := &docWriter{
-		ctx:       ctx,
-		blockPath: filepath.Join(dir, docID+".jsonl"),
-		metaPath:  filepath.Join(dir, docID+".meta.json"),
+		ctx:        ctx,
+		overwrite:  overwrite,
+		blockPath:  filepath.Join(dir, docID+".jsonl"),
+		metaPath:   filepath.Join(dir, docID+".meta.json"),
+		sidecarDir: filepath.Join(dir, docID+".parsed"),
 	}
 	if !overwrite {
-		for _, p := range []string{w.blockPath, w.metaPath} {
+		for _, p := range []string{w.blockPath, w.metaPath, w.sidecarDir} {
 			if _, err := os.Stat(p); err == nil {
 				return nil, &OutputExistsError{Path: p}
 			} else if !os.IsNotExist(err) {
@@ -78,6 +103,17 @@ func newDocWriter(ctx context.Context, dir, docID string, overwrite bool) (*docW
 	w.metaFile = mf
 	_ = mf.Chmod(0o644)
 
+	w.sidecarTmp, err = os.MkdirTemp(dir, "."+docID+".parsed.*")
+	if err != nil {
+		w.abort()
+		return nil, err
+	}
+	_ = os.Chmod(w.sidecarTmp, 0o755)
+
+	w.tables = &jsonContainer{path: filepath.Join(w.sidecarTmp, "tables.json"), key: "tables"}
+	w.drawings = &jsonContainer{path: filepath.Join(w.sidecarTmp, "drawings.json"), key: "drawings"}
+	w.equations = &jsonContainer{path: filepath.Join(w.sidecarTmp, "equations.json"), key: "equations"}
+
 	w.buf = bufio.NewWriterSize(bf, 64*1024)
 	w.enc = json.NewEncoder(w.buf)
 	return w, nil
@@ -91,7 +127,97 @@ func (w *docWriter) WriteBlock(ctx context.Context, b document.ContentBlock) err
 	if err := w.enc.Encode(b); err != nil {
 		return err
 	}
+	if err := w.addSidecarObject(b); err != nil {
+		return err
+	}
 	w.count++
+	return nil
+}
+
+// WriteArtifact implements parser.ArtifactSink.
+func (w *docWriter) WriteArtifact(ctx context.Context, name string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	clean := path.Clean(strings.TrimSpace(name))
+	if clean == "" || clean == "." || path.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+		return fmt.Errorf("ingest: invalid artifact name %q", name)
+	}
+	full := filepath.Join(w.sidecarTmp, filepath.FromSlash(clean))
+	if !withinDir(full, w.sidecarTmp) {
+		return fmt.Errorf("ingest: artifact path escapes sidecar directory: %q", name)
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(full, data, 0o644)
+}
+
+func (w *docWriter) addSidecarObject(b document.ContentBlock) error {
+	page := 0
+	if b.Source != nil {
+		page = b.Source.Page
+	}
+	switch b.Type {
+	case document.TypeTable:
+		if b.Table == nil {
+			return nil
+		}
+		rows := make([][]string, 0, len(b.Table.Rows)+1)
+		if len(b.Table.Headers) > 0 {
+			rows = append(rows, b.Table.Headers)
+		}
+		rows = append(rows, b.Table.Rows...)
+		if len(rows) == 0 {
+			return nil
+		}
+		content, err := json.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		value := map[string]any{
+			"id":        b.ID,
+			"blockid":   b.ID,
+			"format":    "json",
+			"content":   string(content),
+			"dimension": []int{len(rows), maxColumns(rows)},
+			"caption":   b.Content,
+			"page":      page,
+		}
+		if len(b.Table.Headers) > 0 {
+			value["table_header"] = b.Table.Headers
+		}
+		if len(b.Section) > 0 {
+			value["section"] = b.Section
+		}
+		return w.tables.add(b.ID, value)
+	case document.TypeImage:
+		src, _ := b.Meta["src"].(string)
+		value := map[string]any{
+			"id":      b.ID,
+			"blockid": b.ID,
+			"path":    src,
+			"src":     src,
+			"caption": b.Content,
+			"page":    page,
+		}
+		if len(b.Section) > 0 {
+			value["section"] = b.Section
+		}
+		return w.drawings.add(b.ID, value)
+	case document.TypeEquation:
+		value := map[string]any{
+			"id":      b.ID,
+			"blockid": b.ID,
+			"format":  "latex",
+			"content": b.Content,
+			"page":    page,
+		}
+		if len(b.Section) > 0 {
+			value["section"] = b.Section
+		}
+		return w.equations.add(b.ID, value)
+	}
 	return nil
 }
 
@@ -117,6 +243,26 @@ func (w *docWriter) commit(meta *document.Metadata) error {
 	}
 	w.metaFile = nil
 
+	for _, c := range []*jsonContainer{w.tables, w.drawings, w.equations} {
+		if err := c.close(); err != nil {
+			return err
+		}
+	}
+	if err := w.writeSidecarMeta(meta); err != nil {
+		return err
+	}
+	if err := w.writeSidecarBlocks(meta); err != nil {
+		return err
+	}
+
+	if w.overwrite {
+		_ = os.RemoveAll(w.sidecarDir)
+	}
+	if err := os.Rename(w.sidecarTmp, w.sidecarDir); err != nil {
+		return err
+	}
+	w.sidecarMoved = true
+
 	if err := moveFile(w.blockTmp, w.blockPath); err != nil {
 		return err
 	}
@@ -124,8 +270,58 @@ func (w *docWriter) commit(meta *document.Metadata) error {
 	if err := moveFile(w.metaTmp, w.metaPath); err != nil {
 		return err
 	}
+	w.metaMoved = true
 	w.done = true
 	return nil
+}
+
+// writeSidecarBlocks writes a meta line followed by one sidecar block per
+// content block. Tables are rewritten to markdown so concatenating content
+// reconstructs the visible document text.
+func (w *docWriter) writeSidecarBlocks(meta *document.Metadata) error {
+	in, err := os.Open(w.blockTmp)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.Create(filepath.Join(w.sidecarTmp, "blocks.jsonl"))
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	bw := bufio.NewWriterSize(out, 64*1024)
+	enc := json.NewEncoder(bw)
+
+	if err := enc.Encode(sidecarMetaFrom(meta, w.count)); err != nil {
+		return err
+	}
+
+	dec := json.NewDecoder(in)
+	for {
+		var blk document.ContentBlock
+		if err := dec.Decode(&blk); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return err
+		}
+		if err := enc.Encode(sidecarBlockFrom(blk)); err != nil {
+			return err
+		}
+	}
+	return bw.Flush()
+}
+
+func (w *docWriter) writeSidecarMeta(meta *document.Metadata) error {
+	f, err := os.Create(filepath.Join(w.sidecarTmp, "meta.json"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	return enc.Encode(meta)
 }
 
 func (w *docWriter) abort() {
@@ -140,15 +336,271 @@ func (w *docWriter) abort() {
 		w.metaFile.Close()
 		w.metaFile = nil
 	}
+	for _, c := range []*jsonContainer{w.tables, w.drawings, w.equations} {
+		if c != nil {
+			c.abort()
+		}
+	}
 	if w.blockTmp != "" {
 		os.Remove(w.blockTmp)
 	}
 	if w.metaTmp != "" {
 		os.Remove(w.metaTmp)
 	}
+	if w.sidecarTmp != "" {
+		os.RemoveAll(w.sidecarTmp)
+	}
 	if w.blockMoved {
 		os.Remove(w.blockPath)
 	}
+	if w.metaMoved {
+		os.Remove(w.metaPath)
+	}
+	if w.sidecarMoved {
+		os.RemoveAll(w.sidecarDir)
+	}
+}
+
+type jsonContainer struct {
+	path  string
+	key   string
+	file  *os.File
+	first bool
+}
+
+func (c *jsonContainer) add(id string, value any) error {
+	if c.file == nil {
+		f, err := os.Create(c.path)
+		if err != nil {
+			return err
+		}
+		c.file = f
+		c.first = true
+		if _, err := io.WriteString(f, `{"version":"1.0","`+c.key+`":{`); err != nil {
+			return err
+		}
+	}
+	if !c.first {
+		if _, err := io.WriteString(c.file, ","); err != nil {
+			return err
+		}
+	}
+	c.first = false
+	idJSON, err := json.Marshal(id)
+	if err != nil {
+		return err
+	}
+	valueJSON, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if _, err := c.file.Write(idJSON); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(c.file, ":"); err != nil {
+		return err
+	}
+	_, err = c.file.Write(valueJSON)
+	return err
+}
+
+func (c *jsonContainer) close() error {
+	if c.file == nil {
+		return nil
+	}
+	if _, err := io.WriteString(c.file, "}}"); err != nil {
+		return err
+	}
+	err := c.file.Close()
+	c.file = nil
+	return err
+}
+
+func (c *jsonContainer) abort() {
+	if c.file != nil {
+		c.file.Close()
+		c.file = nil
+	}
+	os.Remove(c.path)
+}
+
+type sidecarMeta struct {
+	Type           string         `json:"type"`
+	Format         string         `json:"format"`
+	Version        string         `json:"version"`
+	DocumentName   string         `json:"document_name"`
+	DocumentFormat string         `json:"document_format"`
+	Blocks         int            `json:"blocks"`
+	DocID          string         `json:"doc_id"`
+	ParseEngine    string         `json:"parse_engine"`
+	ParseFormat    string         `json:"parse_format"`
+	PageCount      int            `json:"page_count,omitempty"`
+	CharCount      int64          `json:"char_count,omitempty"`
+	Path           string         `json:"path"`
+	Extra          map[string]any `json:"extra,omitempty"`
+}
+
+func sidecarMetaFrom(meta *document.Metadata, blocks int) sidecarMeta {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(meta.Path)), ".")
+	return sidecarMeta{
+		Type:           "meta",
+		Format:         "goretrieve",
+		Version:        "1.0",
+		DocumentName:   filepath.Base(meta.Path),
+		DocumentFormat: ext,
+		Blocks:         blocks,
+		DocID:          meta.DocID,
+		ParseEngine:    meta.Engine,
+		ParseFormat:    meta.ParseFormat,
+		PageCount:      meta.PageCount,
+		CharCount:      meta.CharCount,
+		Path:           meta.Path,
+		Extra:          meta.Extra,
+	}
+}
+
+type sidecarBlock struct {
+	Type           string              `json:"type"`
+	BlockID        string              `json:"blockid"`
+	Format         string              `json:"format"`
+	Content        string              `json:"content"`
+	Heading        string              `json:"heading,omitempty"`
+	ParentHeadings []string            `json:"parent_headings,omitempty"`
+	Level          int                 `json:"level,omitempty"`
+	SessionType    string              `json:"session_type,omitempty"`
+	Page           int                 `json:"page,omitempty"`
+	BBox           *document.BBox      `json:"bbox,omitempty"`
+	Source         *document.SourceRef `json:"source,omitempty"`
+	Meta           map[string]any      `json:"meta,omitempty"`
+}
+
+func sidecarBlockFrom(b document.ContentBlock) sidecarBlock {
+	format := "plain_text"
+	switch b.Type {
+	case document.TypeTable:
+		format = "table"
+	case document.TypeImage:
+		format = "image"
+	case document.TypeEquation:
+		format = "equation"
+	case document.TypeCode:
+		format = "code"
+	}
+
+	heading := ""
+	var parents []string
+	if b.Type == document.TypeHeading {
+		heading = b.Content
+		parents = b.Section
+		if len(parents) > 0 && parents[len(parents)-1] == heading {
+			parents = parents[:len(parents)-1]
+		}
+	} else if len(b.Section) > 0 {
+		heading = b.Section[len(b.Section)-1]
+		parents = b.Section[:len(b.Section)-1]
+	}
+
+	page := 0
+	if b.Source != nil {
+		page = b.Source.Page
+	}
+	session := b.SessionType
+	if session == "" {
+		session = "body"
+	}
+	return sidecarBlock{
+		Type:           "content",
+		BlockID:        b.ID,
+		Format:         format,
+		Content:        sidecarContent(b),
+		Heading:        heading,
+		ParentHeadings: cloneStrings(parents),
+		Level:          b.Level,
+		SessionType:    session,
+		Page:           page,
+		BBox:           b.BBox,
+		Source:         b.Source,
+		Meta:           b.Meta,
+	}
+}
+
+func sidecarContent(b document.ContentBlock) string {
+	switch b.Type {
+	case document.TypeTable:
+		if b.Table != nil {
+			return renderTableMarkdown(b.Table)
+		}
+	case document.TypeImage:
+		if strings.TrimSpace(b.Content) != "" {
+			return b.Content
+		}
+		if b.Meta != nil {
+			if src, _ := b.Meta["src"].(string); src != "" {
+				return `<drawing src="` + src + `" />`
+			}
+		}
+	}
+	return b.Content
+}
+
+func renderTableMarkdown(tbl *document.TableData) string {
+	if tbl == nil {
+		return ""
+	}
+	cols := maxColumns(tbl.Rows)
+	if len(tbl.Headers) > cols {
+		cols = len(tbl.Headers)
+	}
+	if cols == 0 {
+		return ""
+	}
+	headers := tbl.Headers
+	if len(headers) == 0 {
+		headers = make([]string, cols)
+	}
+	var b strings.Builder
+	writeRow := func(row []string) {
+		b.WriteString("|")
+		for i := 0; i < cols; i++ {
+			cell := ""
+			if i < len(row) {
+				cell = row[i]
+			}
+			cell = strings.ReplaceAll(cell, "|", `\|`)
+			cell = strings.ReplaceAll(cell, "\n", "<br>")
+			b.WriteString(" ")
+			b.WriteString(cell)
+			b.WriteString(" |")
+		}
+		b.WriteString("\n")
+	}
+	writeRow(headers)
+	b.WriteString("|")
+	for i := 0; i < cols; i++ {
+		b.WriteString(" --- |")
+	}
+	b.WriteString("\n")
+	for _, row := range tbl.Rows {
+		writeRow(row)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func maxColumns(rows [][]string) int {
+	n := 0
+	for _, row := range rows {
+		if len(row) > n {
+			n = len(row)
+		}
+	}
+	return n
+}
+
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]string(nil), in...)
 }
 
 func moveFile(src, dst string) error {
@@ -161,3 +613,7 @@ func moveFile(src, dst string) error {
 	}
 	return os.Rename(src, dst)
 }
+
+var _ interface {
+	WriteArtifact(context.Context, string, []byte) error
+} = (*docWriter)(nil)

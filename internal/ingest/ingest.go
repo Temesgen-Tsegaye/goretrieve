@@ -85,6 +85,7 @@ type Result struct {
 	ConvertedFrom string        `json:"converted_from,omitempty"`
 	Output        string        `json:"output,omitempty"`
 	MetadataPath  string        `json:"metadata_path,omitempty"`
+	SidecarPath   string        `json:"sidecar_path,omitempty"`
 	Blocks        int           `json:"blocks,omitempty"`
 	CharCount     int64         `json:"char_count,omitempty"`
 	Duration      time.Duration `json:"-"`
@@ -256,6 +257,7 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 
 	res.Output = w.blockPath
 	res.MetadataPath = w.metaPath
+	res.SidecarPath = w.sidecarDir
 	res.Blocks = w.count
 	res.CharCount = meta.CharCount
 	return res
