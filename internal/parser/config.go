@@ -34,7 +34,23 @@ type LimitsConfig struct {
 // DoclingConfig configures the external Docling HTTP service.
 type DoclingConfig struct {
 	Endpoint      string   `yaml:"endpoint" json:"endpoint"`
+	APIKey        string   `yaml:"api_key" json:"api_key"`
 	ExtraSuffixes []string `yaml:"extra_suffixes" json:"extra_suffixes"` // e.g. doc,ppt,xls
+
+	// Mode is "sync" (default), "async", or "auto". Auto uses the synchronous
+	// endpoint first and switches to asynchronous submission when the service
+	// does not expose it.
+	Mode string `yaml:"mode" json:"mode"`
+	// TimeoutSeconds bounds a single HTTP request and the total asynchronous
+	// conversion wait. Zero uses the default.
+	TimeoutSeconds int `yaml:"timeout_seconds" json:"timeout_seconds"`
+	// PollIntervalMillis controls asynchronous status polling. Zero uses the
+	// default.
+	PollIntervalMillis int `yaml:"poll_interval_ms" json:"poll_interval_ms"`
+	// MaxResponseBytes bounds the Docling JSON response. Zero uses the default.
+	MaxResponseBytes int64 `yaml:"max_response_bytes" json:"max_response_bytes"`
+	// Options are passed through to Docling's ConvertDocumentsOptions.
+	Options map[string]any `yaml:"options" json:"options"`
 }
 
 // Default returns the recommended routing configuration. Text, code, config and
@@ -81,6 +97,12 @@ func Default() Config {
 			MaxFileBytes:  512 << 20, // 512 MiB
 			MaxBlockBytes: 1 << 20,   // 1 MiB per block
 		},
+		Docling: DoclingConfig{
+			Mode:               "sync",
+			TimeoutSeconds:     300,
+			PollIntervalMillis: 1000,
+			MaxResponseBytes:   256 << 20, // 256 MiB
+		},
 	}
 }
 
@@ -120,5 +142,20 @@ func (c *Config) normalize() {
 
 	for i, s := range c.Docling.ExtraSuffixes {
 		c.Docling.ExtraSuffixes[i] = normalizeExt(s)
+	}
+
+	c.Docling.Endpoint = strings.TrimRight(strings.TrimSpace(c.Docling.Endpoint), "/")
+	c.Docling.Mode = strings.ToLower(strings.TrimSpace(c.Docling.Mode))
+	if c.Docling.Mode == "" {
+		c.Docling.Mode = "sync"
+	}
+	if c.Docling.TimeoutSeconds <= 0 {
+		c.Docling.TimeoutSeconds = 300
+	}
+	if c.Docling.PollIntervalMillis <= 0 {
+		c.Docling.PollIntervalMillis = 1000
+	}
+	if c.Docling.MaxResponseBytes <= 0 {
+		c.Docling.MaxResponseBytes = 256 << 20
 	}
 }

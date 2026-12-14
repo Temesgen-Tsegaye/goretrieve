@@ -27,9 +27,19 @@ func TestBuild(t *testing.T) {
 		t.Errorf("Parser(advanced): %v", err)
 	}
 
-	// Docling resolves by name but has no factory yet.
+	// Docling is wired but requires a configured endpoint.
 	if _, err := reg.Parser("docling"); err == nil {
-		t.Error("Parser(docling) should report no factory")
+		t.Error("Parser(docling) should fail without an endpoint")
+	}
+
+	cfg := parser.Default()
+	cfg.Docling.Endpoint = "http://localhost:5001"
+	reg, err = Build(cfg)
+	if err != nil {
+		t.Fatalf("build with docling: %v", err)
+	}
+	if _, err := reg.Parser("docling"); err != nil {
+		t.Errorf("Parser(docling) with endpoint: %v", err)
 	}
 
 	// Unknown parser.

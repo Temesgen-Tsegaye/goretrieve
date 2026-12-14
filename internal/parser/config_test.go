@@ -26,6 +26,15 @@ func TestDefault(t *testing.T) {
 	if cfg.Limits.MaxFileBytes != 512<<20 {
 		t.Errorf("MaxFileBytes = %d, want %d", cfg.Limits.MaxFileBytes, 512<<20)
 	}
+	if cfg.Docling.Mode != "sync" {
+		t.Errorf("Docling.Mode = %q, want sync", cfg.Docling.Mode)
+	}
+	if cfg.Docling.TimeoutSeconds != 300 || cfg.Docling.PollIntervalMillis != 1000 {
+		t.Errorf("Docling timeouts = %+v", cfg.Docling)
+	}
+	if cfg.Docling.MaxResponseBytes != 256<<20 {
+		t.Errorf("Docling.MaxResponseBytes = %d", cfg.Docling.MaxResponseBytes)
+	}
 }
 
 func TestLoadNormalizes(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"goretrieve/internal/parser"
 	"goretrieve/internal/parser/advanced"
 	"goretrieve/internal/parser/basic"
+	"goretrieve/internal/parser/docling"
 )
 
 // Build assembles a fully wired Registry from the built-in engine specs.
@@ -22,9 +23,9 @@ func Build(cfg parser.Config) (*parser.Registry, error) {
 				return advanced.New(cfg.Limits), nil
 			}
 		case "docling":
-			// Implemented in a later stage; routing still resolves the name
-			// but instantiating it reports "no factory".
-			spec.Factory = nil
+			spec.Factory = func() (parser.Parser, error) {
+				return docling.New(cfg.Docling, cfg.Limits)
+			}
 		}
 		if err := reg.Register(spec); err != nil {
 			return nil, err
