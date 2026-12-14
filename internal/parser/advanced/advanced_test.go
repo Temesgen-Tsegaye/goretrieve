@@ -291,7 +291,7 @@ func TestLibraryArtifacts(t *testing.T) {
 	if src, _ := sink.Blocks[1].Meta["src"].(string); !strings.HasPrefix(src, "assets/image-") {
 		t.Errorf("image src = %q", src)
 	}
-	for _, name := range []string{"docling.json", "document.md", "content_list.json"} {
+	for _, name := range []string{"document.md"} {
 		if len(sink.artifacts[name]) == 0 {
 			t.Errorf("missing artifact %q", name)
 		}

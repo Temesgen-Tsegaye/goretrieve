@@ -147,7 +147,7 @@ func TestRunWritesSidecarsAndAssets(t *testing.T) {
 	}
 	for _, name := range []string{
 		"blocks.jsonl", "meta.json", "tables.json", "drawings.json",
-		"docling.json", "document.md", "content_list.json",
+		"document.md",
 	} {
 		if _, err := os.Stat(filepath.Join(results[0].SidecarPath, name)); err != nil {
 			t.Errorf("missing sidecar %s: %v", name, err)

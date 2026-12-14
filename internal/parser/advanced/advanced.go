@@ -46,6 +46,12 @@ func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink pars
 	switch {
 	case isODF(ext):
 		return a.parseODF(ctx, req, sink, ext)
+	case ext == "md" || ext == "markdown" || ext == "mdx":
+		return a.parseMarkdown(ctx, req, sink, ext)
+	case ext == "html" || ext == "htm" || ext == "xhtml":
+		return a.parseHTML(ctx, req, sink, ext)
+	case ext == "csv" || ext == "tsv":
+		return a.parseCSV(ctx, req, sink, ext)
 	case isLibraryExt(ext):
 		return a.parseLibrary(ctx, req, sink, ext)
 	case parser.BasicSupports(ext):
@@ -55,12 +61,11 @@ func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink pars
 	}
 }
 
-// isLibraryExt reports whether the external document library has a native
-// parser for the extension.
+// isLibraryExt reports whether the binary document library has a native parser
+// for the extension. Text-based formats stay on the streaming paths.
 func isLibraryExt(ext string) bool {
 	switch ext {
-	case "md", "markdown", "mdx", "html", "htm", "xhtml", "csv", "tsv",
-		"docx", "pptx", "xlsx", "epub", "pdf":
+	case "docx", "pptx", "xlsx", "epub", "pdf":
 		return true
 	}
 	return false

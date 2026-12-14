@@ -17,6 +17,7 @@ type emitter struct {
 	ctx       context.Context
 	req       parser.ParseRequest
 	sink      parser.BlockSink
+	artifacts parser.ArtifactSink
 	element   string
 	page      int
 	pageCount int
