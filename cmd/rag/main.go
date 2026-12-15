@@ -12,6 +12,7 @@ import (
 var version = "dev"
 
 func main() {
+	cli.LoadDotEnv(".env")
 	root := cli.NewRootCommand(version)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "rag:", err)

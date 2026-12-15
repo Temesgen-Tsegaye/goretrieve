@@ -15,7 +15,14 @@ var (
 	markupExtensions = []string{"md", "mdx", "rst", "tex", "html", "htm", "xhtml"}
 	officeExtensions = []string{"docx", "odt", "ods", "odp", "pptx", "xlsx", "pdf", "epub"}
 	imageExtensions  = []string{"png", "jpg", "jpeg", "tiff", "tif", "webp", "bmp", "gif"}
+	mailExtensions   = []string{"eml", "mbox"}
 )
+
+// ImageExtensions returns the image formats OCR-capable Basic accepts.
+func ImageExtensions() []string { return append([]string(nil), imageExtensions...) }
+
+// MailExtensions returns the email formats the Advanced engine supports.
+func MailExtensions() []string { return append([]string(nil), mailExtensions...) }
 
 // BasicExtensions reports the file extensions the Basic engine targets.
 func BasicExtensions() []string {
@@ -29,8 +36,11 @@ func BasicExtensions() []string {
 }
 
 // AdvancedExtensions reports the file extensions the Advanced engine targets.
-// It targets the same set as Basic but produces structured output.
-func AdvancedExtensions() []string { return BasicExtensions() }
+// It targets the same set as Basic plus legacy binary Office formats handled by
+// the pure-Go library, and produces structured output.
+func AdvancedExtensions() []string {
+	return append(BasicExtensions(), "doc", "xls")
+}
 
 // PlainTextExtensions are the formats Basic streams as raw text without markup.
 func PlainTextExtensions() []string {
@@ -67,9 +77,15 @@ func IsPlainText(ext string) bool { return containsStr(PlainTextExtensions(), no
 // engines. Factories are left nil; the wiring layer sets them for engines that
 // are implemented.
 func BuiltinEngineSpecs(cfg Config) []EngineSpec {
+	basicExts := BasicExtensions()
+	if cfg.OCR.Enabled {
+		// With OCR configured, Basic can extract text from images as well.
+		basicExts = append(append([]string(nil), basicExts...), imageExtensions...)
+	}
+	advExts := append(AdvancedExtensions(), mailExtensions...)
 	return []EngineSpec{
-		{Name: "basic", Extensions: BasicExtensions()},
-		{Name: "advanced", Extensions: AdvancedExtensions()},
+		{Name: "basic", Extensions: basicExts},
+		{Name: "advanced", Extensions: advExts},
 		{
 			Name:       "docling",
 			Extensions: DoclingExtensions(cfg.Docling.ExtraSuffixes),

@@ -19,17 +19,25 @@ import (
 	"golang.org/x/net/html"
 
 	"goretrieve/internal/document"
+	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 )
 
 // Basic extracts readable plain text without attempting layout reconstruction.
 type Basic struct {
 	limits parser.LimitsConfig
+	ocr    *ocr.Client
 }
 
 // New returns a Basic parser configured with the given limits.
 func New(limits parser.LimitsConfig) *Basic {
 	return &Basic{limits: limits}
+}
+
+// NewWithOCR returns a Basic parser that can OCR images and scanned PDFs when
+// the optional OCR client is available.
+func NewWithOCR(limits parser.LimitsConfig, client *ocr.Client) *Basic {
+	return &Basic{limits: limits, ocr: client}
 }
 
 // Parse implements parser.Parser.
@@ -69,9 +77,20 @@ func (b *Basic) Parse(ctx context.Context, req parser.ParseRequest, sink parser.
 	case ext == "xml":
 		e.element = "xml"
 		err = b.emitXML(ctx, e, f)
+	case isImage(ext):
+		err = b.emitImageOCR(ctx, e, req.FilePath)
 	case ext == "pdf" || ext == "docx" || ext == "pptx" || ext == "xlsx" || ext == "epub":
 		e.element = "docling"
 		err = b.emitLibrary(ctx, e, ext, f)
+		if err == nil && e.seq == 0 {
+			if ext == "pdf" && b.ocrAvailable() {
+				err = b.emitPDFOCR(ctx, e, req.FilePath)
+			} else if ext == "pdf" {
+				err = &parser.NoTextError{Path: req.FilePath, Format: "pdf"}
+			} else {
+				err = &parser.NoTextError{Path: req.FilePath, Format: ext}
+			}
+		}
 	case isODF(ext):
 		err = b.emitZipXML(ctx, e, ext, f)
 	case parser.IsPlainText(ext):
@@ -86,6 +105,18 @@ func (b *Basic) Parse(ctx context.Context, req parser.ParseRequest, sink parser.
 		return nil, err
 	}
 	return e.finish()
+}
+
+func isImage(ext string) bool {
+	switch ext {
+	case "png", "jpg", "jpeg", "tiff", "tif", "webp", "bmp", "gif":
+		return true
+	}
+	return false
+}
+
+func (b *Basic) ocrAvailable() bool {
+	return b.ocr != nil && b.ocr.Available() == nil
 }
 
 func (b *Basic) maxBlockBytes() int {
@@ -132,10 +163,17 @@ var blockTags = map[string]bool{
 // skippedTags are HTML elements whose content is not readable text.
 var skippedTags = map[string]bool{
 	"script": true, "style": true, "noscript": true, "template": true, "iframe": true, "svg": true,
+	"nav": true, "footer": true, "aside": true,
+}
+
+var basicVoidTags = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true,
+	"hr": true, "img": true, "input": true, "link": true, "meta": true,
+	"param": true, "source": true, "track": true, "wbr": true,
 }
 
 // emitHTML strips markup and emits paragraph blocks split on block-level
-// elements, skipping script/style and similar non-text content.
+// elements, skipping script/style/nav/footer and hidden elements.
 func (b *Basic) emitHTML(ctx context.Context, e *emitter, r io.Reader) error {
 	z := html.NewTokenizer(r)
 	skip := 0
@@ -149,8 +187,19 @@ func (b *Basic) emitHTML(ctx context.Context, e *emitter, r io.Reader) error {
 			return z.Err()
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name := strings.ToLower(string(zTagName(z)))
-			if skippedTags[name] {
-				skip++
+			hidden := basicHTMLAttrs(z)
+			selfClosing := tt == html.SelfClosingTagToken
+			if skip > 0 {
+				if !selfClosing && !basicVoidTags[name] {
+					skip++
+				}
+				continue
+			}
+			if skippedTags[name] || hidden {
+				if !selfClosing && !basicVoidTags[name] {
+					skip++
+				}
+				continue
 			}
 			if blockTags[name] {
 				if err := e.flush(); err != nil {
@@ -158,12 +207,11 @@ func (b *Basic) emitHTML(ctx context.Context, e *emitter, r io.Reader) error {
 				}
 			}
 		case html.EndTagToken:
-			name := strings.ToLower(string(zTagName(z)))
-			if skippedTags[name] {
-				if skip > 0 {
-					skip--
-				}
+			if skip > 0 {
+				skip--
+				continue
 			}
+			name := strings.ToLower(string(zTagName(z)))
 			if blockTags[name] {
 				if err := e.flush(); err != nil {
 					return err
@@ -175,6 +223,31 @@ func (b *Basic) emitHTML(ctx context.Context, e *emitter, r io.Reader) error {
 					return err
 				}
 			}
+		}
+	}
+}
+
+func basicHTMLAttrs(z *html.Tokenizer) bool {
+	hidden := false
+	for {
+		k, v, more := z.TagAttr()
+		key := strings.ToLower(string(k))
+		val := strings.ToLower(string(v))
+		switch key {
+		case "hidden":
+			hidden = true
+		case "aria-hidden":
+			if val == "true" {
+				hidden = true
+			}
+		case "style":
+			compact := strings.ReplaceAll(val, " ", "")
+			if strings.Contains(compact, "display:none") || strings.Contains(compact, "visibility:hidden") {
+				hidden = true
+			}
+		}
+		if !more {
+			return hidden
 		}
 	}
 }
@@ -220,6 +293,7 @@ type emitter struct {
 	element   string
 	page      int
 	pageCount int
+	ocrUsed   bool
 	maxBlock  int
 	builder   strings.Builder
 	dirty     bool
@@ -297,6 +371,10 @@ func (e *emitter) emit(s string) error {
 
 func (e *emitter) metadata() *document.Metadata {
 	ext, _ := parser.ExtensionOf(e.req.OriginalPath())
+	extra := map[string]any{"extension": ext}
+	if e.ocrUsed {
+		extra["ocr"] = "vision"
+	}
 	return &document.Metadata{
 		DocID:       e.req.DocID,
 		Path:        e.req.OriginalPath(),
@@ -304,7 +382,7 @@ func (e *emitter) metadata() *document.Metadata {
 		ParseFormat: "raw",
 		PageCount:   e.pageCount,
 		CharCount:   e.charCount,
-		Extra:       map[string]any{"extension": ext},
+		Extra:       extra,
 	}
 }
 

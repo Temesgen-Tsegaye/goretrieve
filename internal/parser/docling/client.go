@@ -381,7 +381,7 @@ func (c *client) newUploadRequest(ctx context.Context, apiPath, file string) (*h
 		return nil, nil, err
 	}
 
-	prefix := `{"options":` + string(options) + `,"file_sources":[{"base64_string":"`
+	prefix := `{"options":` + string(options) + `,"sources":[{"kind":"file","base64_string":"`
 	suffix := `","filename":` + string(filename) + `}]}`
 	body := io.MultiReader(
 		strings.NewReader(prefix),

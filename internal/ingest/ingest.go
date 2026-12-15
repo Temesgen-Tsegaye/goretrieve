@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -83,6 +85,7 @@ type Result struct {
 	Parser        string        `json:"parser,omitempty"`
 	Reason        string        `json:"reason,omitempty"`
 	ConvertedFrom string        `json:"converted_from,omitempty"`
+	DuplicateOf   string        `json:"duplicate_of,omitempty"`
 	Output        string        `json:"output,omitempty"`
 	MetadataPath  string        `json:"metadata_path,omitempty"`
 	SidecarPath   string        `json:"sidecar_path,omitempty"`
@@ -102,8 +105,10 @@ func DefaultDocID(absPath string) string {
 }
 
 type fileEntry struct {
-	path string
-	abs  string
+	path       string // actual path on disk to parse
+	abs        string // logical absolute path used for stable doc IDs
+	sourcePath string // provenance path when path is a temp extraction
+	display    string // path shown in results/reports
 }
 
 // Run expands inputs and processes every file. Fatal setup errors are returned
@@ -113,7 +118,15 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 	if err != nil {
 		return nil, err
 	}
+	workspace, err := os.MkdirTemp("", "goretrieve-ingest-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(workspace)
 	files, expandErrors := expandInputs(inputs, o.opts.Recursive, outputAbs)
+	expanded, archiveErrors := expandArchiveFiles(files, workspace)
+	files = expanded
+	expandErrors = append(expandErrors, archiveErrors...)
 
 	results := make([]Result, 0, len(files)+len(expandErrors))
 	for _, e := range expandErrors {
@@ -148,7 +161,7 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 			if origExt != "" {
 				reason = strings.TrimSpace(reason + " (will convert from ." + origExt + ")")
 			}
-			res := Result{File: f.path, Parser: sel.Parser, Reason: reason}
+			res := Result{File: displayPath(f), Parser: sel.Parser, Reason: reason}
 			if selErr != nil {
 				res.Err = selErr
 			}
@@ -161,6 +174,22 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 		return nil, err
 	}
 
+	// Content-hash dedupe: identical files are parsed once; later copies are
+	// reported as duplicates instead of creating another document.
+	duplicateOf := make([]string, len(files))
+	firstByHash := map[string]int{}
+	for i, f := range files {
+		h, herr := fileHash(f.path)
+		if herr != nil {
+			continue
+		}
+		if first, ok := firstByHash[h]; ok {
+			duplicateOf[i] = displayPath(files[first])
+		} else {
+			firstByHash[h] = i
+		}
+	}
+
 	ordered := make([]Result, len(files))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -168,7 +197,12 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 		defer wg.Done()
 		for i := range jobs {
 			f := files[i]
-			res := o.ingestFile(ctx, f, selectOpts)
+			var res Result
+			if duplicateOf[i] != "" {
+				res = Result{File: displayPath(f), Reason: "duplicate content", DuplicateOf: duplicateOf[i]}
+			} else {
+				res = o.ingestFile(ctx, f, selectOpts, workspace)
+			}
 			ordered[i] = res
 			if o.opts.OnResult != nil {
 				o.opts.OnResult(res)
@@ -188,9 +222,9 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 	return append(results, ordered...), nil
 }
 
-func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts parser.SelectOptions) (res Result) {
+func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts parser.SelectOptions, workspace string) (res Result) {
 	start := time.Now()
-	res = Result{File: f.path}
+	res = Result{File: displayPath(f)}
 	defer func() { res.Duration = time.Since(start) }()
 
 	if err := ctx.Err(); err != nil {
@@ -199,7 +233,10 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	}
 
 	parsePath := f.path
-	sourcePath := ""
+	sourcePath := f.sourcePath
+	if sourcePath == "" {
+		sourcePath = f.path
+	}
 	origExt := ""
 	if o.opts.LegacyConverter != nil {
 		if ext, extErr := parser.ExtensionOf(f.path); extErr == nil && convert.IsLegacyExt(ext) {
@@ -212,9 +249,26 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 				defer cleanup()
 			}
 			parsePath = converted
-			sourcePath = f.path
 			origExt = ext
-			res.ConvertedFrom = f.path
+			res.ConvertedFrom = displayPath(f)
+		}
+	}
+
+	sniffNote := ""
+	if origExt == "" {
+		declaredExt, declaredErr := parser.ExtensionOf(parsePath)
+		sniffed := sniffExtension(parsePath)
+		useExt := ""
+		if declaredErr != nil && sniffed != "" {
+			useExt = sniffed
+		} else if declaredErr == nil && sniffed != "" && sniffed != declaredExt && isConcreteSniff(sniffed) {
+			useExt = sniffed
+		}
+		if useExt != "" {
+			if temp, terr := materializeWithExt(workspace, parsePath, useExt); terr == nil {
+				parsePath = temp
+				sniffNote = fmt.Sprintf(" (content sniffed as .%s)", useExt)
+			}
 		}
 	}
 
@@ -222,6 +276,9 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	res.Parser, res.Reason = sel.Parser, sel.Reason
 	if origExt != "" {
 		res.Reason = strings.TrimSpace(res.Reason + " (converted from ." + origExt + ")")
+	}
+	if sniffNote != "" {
+		res.Reason = strings.TrimSpace(res.Reason + sniffNote)
 	}
 	if err != nil {
 		res.Err = err
@@ -261,6 +318,19 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	res.Blocks = w.count
 	res.CharCount = meta.CharCount
 	return res
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Failed reports whether any result contains an error.

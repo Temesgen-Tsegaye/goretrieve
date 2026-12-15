@@ -13,6 +13,24 @@ import (
 var htmlSkipped = map[string]bool{
 	"script": true, "style": true, "noscript": true, "template": true,
 	"iframe": true, "svg": true, "canvas": true,
+	"nav": true, "footer": true, "aside": true,
+}
+
+var htmlVoid = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true,
+	"hr": true, "img": true, "input": true, "link": true, "meta": true,
+	"param": true, "source": true, "track": true, "wbr": true,
+}
+
+func hiddenElement(attrs map[string]string) bool {
+	if _, ok := attrs["hidden"]; ok {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(attrs["aria-hidden"]), "true") {
+		return true
+	}
+	style := strings.ToLower(strings.ReplaceAll(attrs["style"], " ", ""))
+	return strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden")
 }
 
 var htmlBoundaries = map[string]bool{
@@ -73,13 +91,16 @@ func (h *htmlParser) run(ctx context.Context) error {
 			n := strings.ToLower(string(name))
 			h.readAttrs()
 
-			if htmlSkipped[n] {
-				if !selfClosing {
+			if h.skip > 0 {
+				if !selfClosing && !htmlVoid[n] {
 					h.skip++
 				}
 				continue
 			}
-			if h.skip > 0 {
+			if htmlSkipped[n] || hiddenElement(h.at) {
+				if !selfClosing && !htmlVoid[n] {
+					h.skip++
+				}
 				continue
 			}
 
@@ -198,13 +219,8 @@ func (h *htmlParser) run(ctx context.Context) error {
 			name, _ := h.z.TagName()
 			n := strings.ToLower(string(name))
 
-			if htmlSkipped[n] {
-				if h.skip > 0 {
-					h.skip--
-				}
-				continue
-			}
 			if h.skip > 0 {
+				h.skip--
 				continue
 			}
 

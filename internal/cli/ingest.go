@@ -137,6 +137,10 @@ func printResult(w io.Writer, r ingest.Result) {
 		fmt.Fprintf(w, "FAIL  %s: %v\n", r.File, r.Err)
 		return
 	}
+	if r.DuplicateOf != "" {
+		fmt.Fprintf(w, "skip  %s: duplicate of %s\n", r.File, r.DuplicateOf)
+		return
+	}
 	fmt.Fprintf(w, "ok    %s -> %s (%d blocks, %d chars) %s\n",
 		r.File, r.Parser, r.Blocks, r.CharCount, r.Output)
 	if r.SidecarPath != "" {

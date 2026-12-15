@@ -1,0 +1,45 @@
+# Project parser configuration. Values not listed here keep the built-in
+# defaults (see internal/parser/config.go).
+#
+# Docling is optional. When it is not running, files routed to it fall back to
+# the Go engines (fallback.enabled below); scanned documents and images fall
+# back to the OCR client configured under ocr:.
+
+docling:
+  endpoint: http://localhost:5001
+  mode: async
+  timeout_seconds: 600
+  poll_interval_ms: 1000
+  max_response_bytes: 268435456 # 256 MiB
+  cache_enabled: true
+  # Legacy Office formats are converted on the Docling side (LibreOffice).
+  extra_suffixes: [doc, ppt, xls, rtf]
+  options:
+    do_ocr: true
+    table_mode: accurate
+    image_export_mode: placeholder
+    # Optional: route Docling's picture descriptions through an
+    # OpenAI-compatible VLM. Requires DOCLING_SERVE_ENABLE_REMOTE_SERVICES=true
+    # on the docling-serve container and a vision-capable model.
+    # do_picture_description: true
+    # picture_description_custom_config:
+    #   engine: api
+    #   url: https://api.deepseek.com/v1/chat/completions
+    #   model: deepseek-flash
+    #   api_key_env: DEEPSEEK_API_KEY
+
+fallback:
+  enabled: true
+
+# Optional OCR fallback for images and scanned PDFs when Docling is unavailable.
+# The API key is read from the environment so it is never stored in rag.yaml.
+ocr:
+  enabled: true
+  provider: deepseek
+  base_url: https://api.deepseek.com
+  model: deepseek-flash
+  api_key_env: DEEPSEEK_API_KEY
+  timeout_seconds: 120
+  max_image_bytes: 10485760
+  max_pages: 2
+  render_dpi: 150

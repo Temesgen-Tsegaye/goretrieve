@@ -16,6 +16,23 @@ type Config struct {
 	Limits    LimitsConfig      `yaml:"limits" json:"limits"`
 	Docling   DoclingConfig     `yaml:"docling" json:"docling"`
 	Converter ConverterConfig   `yaml:"converter" json:"converter"`
+	OCR       OCRConfig         `yaml:"ocr" json:"ocr"`
+}
+
+// OCRConfig configures the optional vision-model OCR fallback used for images
+// and scanned PDFs when Docling is unavailable. It speaks the OpenAI-compatible
+// chat-completions protocol (DeepSeek by default).
+type OCRConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	Provider       string `yaml:"provider" json:"provider"` // "deepseek"
+	BaseURL        string `yaml:"base_url" json:"base_url"`
+	Model          string `yaml:"model" json:"model"`
+	APIKey         string `yaml:"api_key" json:"api_key"`
+	APIKeyEnv      string `yaml:"api_key_env" json:"api_key_env"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	MaxImageBytes  int64  `yaml:"max_image_bytes" json:"max_image_bytes"`
+	MaxPages       int    `yaml:"max_pages" json:"max_pages"`
+	RenderDPI      int    `yaml:"render_dpi" json:"render_dpi"`
 }
 
 // FallbackConfig controls whether routing silently falls back to a lower
@@ -89,6 +106,8 @@ func Default() Config {
 			".pptx":  "advanced",
 			".xlsx":  "advanced",
 			".epub":  "advanced",
+			".eml":   "advanced",
+			".mbox":  "advanced",
 
 			".pdf":  "docling",
 			".png":  "docling",
@@ -100,11 +119,11 @@ func Default() Config {
 			".bmp":  "docling",
 			".gif":  "docling",
 
-			// Legacy Office: Docling (requires LibreOffice on the service side)
-			// or the optional local converter.
-			".doc": "docling",
+			// Legacy Office: .doc/.xls have a pure-Go library parser; .ppt/.rtf
+			// need Docling/LibreOffice or the optional local converter.
+			".doc": "advanced",
 			".ppt": "docling",
-			".xls": "docling",
+			".xls": "advanced",
 			".rtf": "docling",
 		},
 		Fallback: FallbackConfig{Enabled: false},
@@ -121,6 +140,16 @@ func Default() Config {
 		},
 		Converter: ConverterConfig{
 			TimeoutSeconds: 120,
+		},
+		OCR: OCRConfig{
+			Provider:       "deepseek",
+			BaseURL:        "https://api.deepseek.com",
+			Model:          "deepseek-flash",
+			APIKeyEnv:      "DEEPSEEK_API_KEY",
+			TimeoutSeconds: 120,
+			MaxImageBytes:  10 << 20,
+			MaxPages:       2,
+			RenderDPI:      150,
 		},
 	}
 }
@@ -186,5 +215,35 @@ func (c *Config) normalize() {
 	c.Converter.Path = strings.TrimSpace(c.Converter.Path)
 	if c.Converter.TimeoutSeconds <= 0 {
 		c.Converter.TimeoutSeconds = 120
+	}
+
+	c.OCR.Provider = strings.ToLower(strings.TrimSpace(c.OCR.Provider))
+	if c.OCR.Provider == "" {
+		c.OCR.Provider = "deepseek"
+	}
+	c.OCR.BaseURL = strings.TrimRight(strings.TrimSpace(c.OCR.BaseURL), "/")
+	if c.OCR.BaseURL == "" {
+		c.OCR.BaseURL = "https://api.deepseek.com"
+	}
+	c.OCR.Model = strings.TrimSpace(c.OCR.Model)
+	if c.OCR.Model == "" {
+		c.OCR.Model = "deepseek-flash"
+	}
+	c.OCR.APIKey = strings.TrimSpace(c.OCR.APIKey)
+	c.OCR.APIKeyEnv = strings.TrimSpace(c.OCR.APIKeyEnv)
+	if c.OCR.APIKeyEnv == "" {
+		c.OCR.APIKeyEnv = "DEEPSEEK_API_KEY"
+	}
+	if c.OCR.TimeoutSeconds <= 0 {
+		c.OCR.TimeoutSeconds = 120
+	}
+	if c.OCR.MaxImageBytes <= 0 {
+		c.OCR.MaxImageBytes = 10 << 20
+	}
+	if c.OCR.MaxPages <= 0 {
+		c.OCR.MaxPages = 2
+	}
+	if c.OCR.RenderDPI <= 0 {
+		c.OCR.RenderDPI = 150
 	}
 }

@@ -3,3 +3,13 @@ learn/
 
 # Working progress notes
 PROGRESS.md
+
+# Local secrets (Docling / DeepSeek API keys)
+.env
+
+# Local test corpora and generated extraction outputs
+testdata/
+
+# Python bytecode
+__pycache__/
+*.pyc

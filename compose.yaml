@@ -1,0 +1,27 @@
+# Local Docling service for the goretrieve "docling" parser engine.
+#
+# Docling is optional: Basic and Advanced work without it. Start it with:
+#   docker compose up -d docling
+#
+# The CPU image is ~4.4 GB and downloads layout/OCR/table models on first use;
+# they are cached in the docling-cache volume.
+services:
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:latest
+    container_name: goretrieve-docling
+    ports:
+      - "5001:5001"
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "1"
+      # Optional remote VLM services (for example DeepSeek image descriptions).
+      # Set these plus docling.options in rag.yaml; keep your API key in the
+      # environment, never in git.
+      # DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "true"
+      # DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG: "true"
+      # DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+    volumes:
+      - docling-cache:/root/.cache
+    restart: unless-stopped
+
+volumes:
+  docling-cache:

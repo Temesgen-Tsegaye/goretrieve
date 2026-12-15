@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"goretrieve/internal/document"
+	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 )
 
@@ -400,6 +403,33 @@ func TestBasicMaxBlocks(t *testing.T) {
 	)
 	if !errors.Is(err, parser.ErrBlockLimit) {
 		t.Fatalf("want ErrBlockLimit, got %v", err)
+	}
+}
+
+func TestBasicImageOCRFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"TOTAL ETB 206,500"}}]}`))
+	}))
+	defer srv.Close()
+	cfg := parser.Default().OCR
+	cfg.Enabled = true
+	cfg.BaseURL = srv.URL
+	cfg.APIKey = "k"
+	path := writeFile(t, "receipt.png", "\x89PNG\r\n\x1a\nfake")
+	sink := &parser.CollectSink{}
+	meta, err := NewWithOCR(parser.LimitsConfig{}, ocr.New(cfg)).Parse(
+		context.Background(),
+		parser.ParseRequest{FilePath: path, DocID: "d"},
+		sink,
+	)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(sink.Blocks) != 1 || !strings.Contains(sink.Blocks[0].Content, "206,500") {
+		t.Fatalf("blocks = %+v", sink.Blocks)
+	}
+	if meta.Extra["ocr"] != "vision" {
+		t.Errorf("meta extra = %+v", meta.Extra)
 	}
 }
 

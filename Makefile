@@ -1,4 +1,13 @@
-.PHONY: bench
+.PHONY: bench docling-up docling-down docling-logs
+
+docling-up:
+	docker compose up -d docling
+
+docling-down:
+	docker compose down
+
+docling-logs:
+	docker compose logs -f docling
 
 # Run each benchmark in its own process so peak RSS (VmHWM) is measured for
 # that size alone. BENCH_TIME=1x gives a quick single-iteration run.

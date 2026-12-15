@@ -52,6 +52,8 @@ func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink pars
 		return a.parseHTML(ctx, req, sink, ext)
 	case ext == "csv" || ext == "tsv":
 		return a.parseCSV(ctx, req, sink, ext)
+	case isMailExt(ext):
+		return a.parseMail(ctx, req, sink, ext)
 	case isLibraryExt(ext):
 		return a.parseLibrary(ctx, req, sink, ext)
 	case parser.BasicSupports(ext):
@@ -65,7 +67,7 @@ func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink pars
 // for the extension. Text-based formats stay on the streaming paths.
 func isLibraryExt(ext string) bool {
 	switch ext {
-	case "docx", "pptx", "xlsx", "epub", "pdf":
+	case "docx", "pptx", "xlsx", "epub", "pdf", "doc", "xls":
 		return true
 	}
 	return false
@@ -98,6 +100,16 @@ func (a *Advanced) parseLibrary(ctx context.Context, req parser.ParseRequest, si
 		return nil, fmt.Errorf("advanced: %s: %w", req.FilePath, err)
 	}
 	items := gd.ToContentList(doc, "goretrieve")
+	if hidden := invisiblePages(doc); len(hidden) > 0 {
+		filtered := items[:0]
+		for _, item := range items {
+			if hidden[item.PageIdx+1] {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		items = filtered
+	}
 
 	e := newLibraryEmitter(ctx, req, sink, a.maxBlockBytes(), artifacts)
 	if err := e.writeArtifacts(doc, items); err != nil {
@@ -209,6 +221,33 @@ func (a *Advanced) maxBlockBytes() int {
 		return a.limits.MaxBlockBytes
 	}
 	return 1 << 20
+}
+
+// invisiblePages returns the 1-based pages whose content belongs to an
+// invisible layer (for example hidden spreadsheet sheets). Items on those
+// pages are skipped from ordinary extraction.
+func invisiblePages(doc *gd.DoclingDocument) map[int64]bool {
+	pages := map[int64]bool{}
+	mark := func(layer gd.ContentLayer, prov []gd.ProvenanceItem) {
+		if layer != gd.LayerInvisible {
+			return
+		}
+		for _, p := range prov {
+			if p.PageNo > 0 {
+				pages[p.PageNo] = true
+			}
+		}
+	}
+	for i := range doc.Tables {
+		mark(doc.Tables[i].ContentLayer, doc.Tables[i].Prov)
+	}
+	for i := range doc.Texts {
+		mark(doc.Texts[i].ContentLayer, doc.Texts[i].Prov)
+	}
+	for i := range doc.Pictures {
+		mark(doc.Pictures[i].ContentLayer, doc.Pictures[i].Prov)
+	}
+	return pages
 }
 
 // relabelSink rewrites Basic's provenance to the engine the caller selected.

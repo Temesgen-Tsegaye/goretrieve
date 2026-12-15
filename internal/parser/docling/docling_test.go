@@ -60,11 +60,12 @@ const fixtureDocument = `{
 }`
 
 type uploadRequest struct {
-	Options     map[string]any `json:"options"`
-	FileSources []struct {
+	Options map[string]any `json:"options"`
+	Sources []struct {
+		Kind         string `json:"kind"`
 		Base64String string `json:"base64_string"`
 		Filename     string `json:"filename"`
-	} `json:"file_sources"`
+	} `json:"sources"`
 }
 
 func writeFile(t *testing.T, name string, content []byte) string {
@@ -121,9 +122,12 @@ func TestDoclingSync(t *testing.T) {
 			return
 		}
 		gotOptions = req.Options
-		if len(req.FileSources) == 1 {
-			gotFilename = req.FileSources[0].Filename
-			gotBase64 = req.FileSources[0].Base64String
+		if len(req.Sources) == 1 {
+			if req.Sources[0].Kind != "file" {
+				t.Errorf("source kind = %q, want file", req.Sources[0].Kind)
+			}
+			gotFilename = req.Sources[0].Filename
+			gotBase64 = req.Sources[0].Base64String
 		}
 		successJSON(w)
 	}))
