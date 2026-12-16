@@ -9,6 +9,7 @@ PROGRESS.md
 
 # Local test corpora and generated extraction outputs
 testdata/
+data/
 
 # Python bytecode
 __pycache__/

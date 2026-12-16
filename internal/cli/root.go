@@ -22,6 +22,7 @@ func NewRootCommand(version string) *cobra.Command {
 	}
 	root.AddCommand(newIngestCommand())
 	root.AddCommand(newParsersCommand())
+	root.AddCommand(newServeCommand(version))
 	root.AddCommand(newVersionCommand(version))
 	return root
 }

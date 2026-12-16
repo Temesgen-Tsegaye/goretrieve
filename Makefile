@@ -1,4 +1,17 @@
-.PHONY: bench docling-up docling-down docling-logs
+.PHONY: bench build serve \
+	docling-up docling-down docling-logs postgres-up postgres-down
+
+build:
+	go build -o bin/rag ./cmd/rag
+
+serve:
+	go run ./cmd/rag serve
+
+postgres-up:
+	docker compose --profile postgres up -d postgres
+
+postgres-down:
+	docker compose --profile postgres down
 
 docling-up:
 	docker compose up -d docling

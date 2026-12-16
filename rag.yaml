@@ -43,3 +43,53 @@ ocr:
   max_image_bytes: 10485760
   max_pages: 2
   render_dpi: 150
+
+# ---------------------------------------------------------------------------
+# Chunking / API settings (used by `rag serve`). The parser settings above
+# are loaded by the same command, so this file stays the single config.
+# ---------------------------------------------------------------------------
+server:
+  addr: ":8080"
+  cors_origins:
+    - http://localhost:3000
+    - http://127.0.0.1:3000
+
+storage:
+  # "memory" works with zero setup and resets on restart.
+  # "postgres" uses PostgreSQL for KV + pgvector for chunk vectors. Set
+  # GORETRIEVE_POSTGRES_DSN (or storage.postgres_dsn) and start the optional
+  # service with: docker compose --profile postgres up -d postgres
+  backend: memory
+  postgres_dsn_env: GORETRIEVE_POSTGRES_DSN
+  kv_table: goretrieve_kv
+  vector_table: goretrieve_chunks_vdb
+
+embedding:
+  # "local" = dependency-free lexical hashing embeddings (works offline).
+  # "ollama" = Ollama /api/embed, e.g. model qwen3-embedding:0.6b (dim 1024).
+  # "openai" = any OpenAI-compatible /v1/embeddings endpoint (set dimension and
+  # api_key_env to match the model).
+  provider: local
+  base_url: http://localhost:11434
+  model: qwen3-embedding:0.6b
+  batch_size: 64
+  timeout_seconds: 60
+  api_key_env: EMBEDDING_API_KEY
+  # dimension is chosen per provider when omitted:
+  #   local -> 512, fake -> 64, ollama/openai -> 1024
+  # dimension: 1024
+
+chunking:
+  # F=fixed token, R=recursive character, V=semantic vector (uses embedder),
+  # P=paragraph semantic (uses sidecar blocks), C=custom/legacy fallback.
+  default_strategy: R
+  chunk_token_size: 1200
+  chunk_overlap_token_size: 100
+  embedding_token_limit: 0 # >0 hard-splits chunks before embedding
+  embedding_batch_size: 64
+  max_extract_input_tokens: 20480
+  min_mm_description_tokens: 100
+
+ingest:
+  output_dir: data/extracted
+  workers: 1
