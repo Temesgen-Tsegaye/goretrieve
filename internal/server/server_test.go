@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"goretrieve/internal/parser"
 	"goretrieve/internal/rag"
@@ -199,12 +201,65 @@ func TestUploadEndpointAndConfig(t *testing.T) {
 	if uploadRec.Code != http.StatusCreated {
 		t.Fatalf("upload status = %d: %s", uploadRec.Code, uploadRec.Body.String())
 	}
-	var uploaded rag.IngestResult
+	var uploaded rag.IngestBatchResult
 	if err := json.Unmarshal(uploadRec.Body.Bytes(), &uploaded); err != nil {
 		t.Fatal(err)
 	}
-	if uploaded.DocID == "" || uploaded.Chunks == 0 || uploaded.ParseFormat != "lightrag" {
-		t.Fatalf("upload result = %+v", uploaded)
+	if len(uploaded.Results) != 1 {
+		t.Fatalf("upload batch = %+v", uploaded)
+	}
+	if uploaded.Results[0].DocID == "" || uploaded.Results[0].Chunks == 0 || uploaded.Results[0].ParseFormat != "lightrag" {
+		t.Fatalf("upload result = %+v", uploaded.Results[0])
+	}
+
+	// A zip upload expands into one document per entry.
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	for name, body := range map[string]string{
+		"a.txt":     "Warehouse safety rules require helmets inside the yard.",
+		"b/b.md":    "# Receiving\n\nDeliveries are checked against the packing list.",
+		"c/dup.txt": "Warehouse safety rules require helmets inside the yard.",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body.Reset()
+	mw = multipart.NewWriter(&body)
+	fw, err = mw.CreateFormFile("file", "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(zipBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("strategy", "R")
+	_ = mw.Close()
+	req = httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	zipRec := httptest.NewRecorder()
+	h.ServeHTTP(zipRec, req)
+	if zipRec.Code != http.StatusCreated {
+		t.Fatalf("zip upload status = %d: %s", zipRec.Code, zipRec.Body.String())
+	}
+	var zipBatch rag.IngestBatchResult
+	if err := json.Unmarshal(zipRec.Body.Bytes(), &zipBatch); err != nil {
+		t.Fatal(err)
+	}
+	if len(zipBatch.Results) != 2 || len(zipBatch.Skipped) != 1 || len(zipBatch.Errors) != 0 {
+		t.Fatalf("zip batch = %+v", zipBatch)
+	}
+	for _, item := range zipBatch.Results {
+		if item.DocID == "" || !strings.HasPrefix(item.FilePath, "bundle.zip!") {
+			t.Fatalf("zip item = %+v", item)
+		}
 	}
 
 	// Multipart without a file field is a client error.
@@ -214,6 +269,102 @@ func TestUploadEndpointAndConfig(t *testing.T) {
 	h.ServeHTTP(badRec, req)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("missing file status = %d, want 400", badRec.Code)
+	}
+}
+
+func TestAsyncZipUploadJobProgress(t *testing.T) {
+	h, _, _ := newTestServer(t)
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	entries := []struct{ name, body string }{
+		{"a/notes.txt", "Safety training is mandatory for drivers each October.\n"},
+		{"b/readme.md", "# Readme\n\nDeliveries require a signed packing list.\n"},
+		{"c/copy.txt", "Safety training is mandatory for drivers each October.\n"},
+	}
+	for _, e := range entries {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(zipBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("async", "1")
+	_ = mw.WriteField("strategy", "R")
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("async upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var job uploadJobSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.JobID == "" || len(job.Entries) != 3 || job.Status != "pending" {
+		t.Fatalf("initial job = %+v", job)
+	}
+	for _, entry := range job.Entries {
+		if entry.Status != rag.IngestEntryPending || !strings.HasPrefix(entry.File, "bundle.zip!") {
+			t.Fatalf("initial entry = %+v", entry)
+		}
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/uploads/"+job.JobID, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("job status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status == "completed" || job.Status == "failed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job did not finish: %+v", job.Entries)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.Status != "completed" || len(job.Results) != 2 || len(job.Skipped) != 1 || len(job.Errors) != 0 {
+		t.Fatalf("finished job = %+v", job)
+	}
+	counts := map[string]int{}
+	for _, entry := range job.Entries {
+		counts[entry.Status]++
+		if entry.Status == rag.IngestEntryPassed && (entry.Chunks == 0 || entry.DocID == "") {
+			t.Fatalf("passed entry missing result data: %+v", entry)
+		}
+	}
+	if counts[rag.IngestEntryPassed] != 2 || counts[rag.IngestEntrySkipped] != 1 || counts[rag.IngestEntryPending] != 0 || counts[rag.IngestEntryProcessing] != 0 {
+		t.Fatalf("entry status counts = %+v (%+v)", counts, job.Entries)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/uploads/missing", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing job status = %d, want 404", rec.Code)
 	}
 }
 

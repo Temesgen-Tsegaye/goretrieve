@@ -3,7 +3,10 @@ package server
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -18,8 +21,9 @@ import (
 func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), corsMiddleware(cfg.Server.CORSOrigins))
+	router.Use(requestLogger(), recoveryMiddleware(), corsMiddleware(cfg.Server.CORSOrigins))
 	router.MaxMultipartMemory = 32 << 20
+	jobs := newUploadJobStore()
 
 	api := router.Group("/api")
 	{
@@ -50,6 +54,14 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			c.JSON(http.StatusOK, gin.H{"documents": docs, "count": len(docs)})
 		})
+		api.GET("/uploads/:id", func(c *gin.Context) {
+			snap, ok := jobs.snapshot(c.Param("id"))
+			if !ok {
+				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+				return
+			}
+			c.JSON(http.StatusOK, snap)
+		})
 		api.POST("/documents/text", func(c *gin.Context) {
 			var req ingestRequest
 			if err := c.ShouldBindJSON(&req); err != nil {
@@ -61,9 +73,17 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				fail(c, http.StatusBadRequest, err)
 				return
 			}
+			slog.Info("text ingest complete",
+				"doc_id", res.DocID,
+				"file", res.FilePath,
+				"chunks", res.Chunks,
+				"tokens", res.Tokens,
+				"duration_ms", res.DurationMS,
+			)
 			c.JSON(http.StatusCreated, res)
 		})
 		api.POST("/documents/file", func(c *gin.Context) {
+			uploadStart := time.Now()
 			if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
 				fail(c, http.StatusBadRequest, err)
 				return
@@ -104,10 +124,45 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			if override := strings.TrimSpace(c.PostForm("name")); override != "" {
 				name = override
 			}
+			displayName := rag.SanitizeFilename(name)
+			slog.Info("upload received",
+				"filename", displayName,
+				"size_bytes", header.Size,
+				"strategy", opts.Strategy,
+				"process_options", opts.ProcessOptions,
+				"doc_id", opts.DocID,
+				"async", isAsyncForm(c),
+			)
+			if isAsyncForm(c) {
+				tmpPath, err := saveUploadTemp(f, displayName)
+				if err != nil {
+					slog.Error("upload save failed", "filename", displayName, "error", err)
+					fail(c, http.StatusBadRequest, err)
+					return
+				}
+				snap := startUploadJob(jobs, engine, tmpPath, displayName, opts)
+				slog.Info("upload job accepted", "job_id", snap.JobID, "filename", displayName, "entries", len(snap.Entries))
+				c.JSON(http.StatusAccepted, snap)
+				return
+			}
 			res, err := engine.IngestUpload(c.Request.Context(), f, name, opts)
 			if err != nil {
+				slog.Error("upload failed", "filename", name, "duration_ms", time.Since(uploadStart).Milliseconds(), "error", err)
 				fail(c, http.StatusBadRequest, err)
 				return
+			}
+			slog.Info("upload complete",
+				"filename", name,
+				"documents", len(res.Results),
+				"errors", len(res.Errors),
+				"skipped", len(res.Skipped),
+				"duration_ms", time.Since(uploadStart).Milliseconds(),
+			)
+			for _, issue := range res.Errors {
+				slog.Warn("upload entry failed", "filename", name, "file", issue.File, "error", issue.Message)
+			}
+			for _, issue := range res.Skipped {
+				slog.Info("upload entry skipped", "filename", name, "file", issue.File, "reason", issue.Message)
 			}
 			c.JSON(http.StatusCreated, res)
 		})
@@ -172,6 +227,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				out["model"] = ans.Model
 			}
 			if answerErr != nil {
+				slog.Warn("answer generation failed", "mode", res.Mode, "error", answerErr)
 				out["answer_error"] = answerErr.Error()
 			}
 			c.JSON(http.StatusOK, out)
@@ -228,12 +284,75 @@ func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
 	return req, retrieval.Options{TopK: req.TopK, Mode: req.Mode, DocID: strings.TrimSpace(req.DocID)}, nil
 }
 
+func isAsyncForm(c *gin.Context) bool {
+	switch strings.ToLower(strings.TrimSpace(c.PostForm("async"))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
 func fail(c *gin.Context, status int, err error) {
 	msg := "request failed"
 	if err != nil {
 		msg = err.Error()
 	}
+	_ = c.Error(errors.New(msg))
 	c.JSON(status, gin.H{"error": msg})
+}
+
+// requestLogger emits one structured log line per request with latency, status
+// and the handler error (when one was recorded via fail).
+func requestLogger() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+
+		status := c.Writer.Status()
+		attrs := []any{
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+			"status", status,
+			"latency_ms", time.Since(start).Milliseconds(),
+			"client_ip", c.ClientIP(),
+		}
+		if raw := c.Request.URL.RawQuery; raw != "" {
+			attrs = append(attrs, "query", raw)
+		}
+		if c.Request.ContentLength > 0 {
+			attrs = append(attrs, "request_bytes", c.Request.ContentLength)
+		}
+		if len(c.Errors) > 0 {
+			attrs = append(attrs, "error", c.Errors.Last().Err.Error())
+		}
+		switch {
+		case status >= http.StatusInternalServerError:
+			slog.Error("http request failed", attrs...)
+		case status >= http.StatusBadRequest:
+			slog.Warn("http request rejected", attrs...)
+		case c.Request.Method == http.MethodGet && strings.HasPrefix(c.Request.URL.Path, "/api/uploads/"):
+			// Job polling is frequent; keep it at debug level.
+			slog.Debug("http request", attrs...)
+		default:
+			slog.Info("http request", attrs...)
+		}
+	}
+}
+
+// recoveryMiddleware logs panics with their stack trace and returns a JSON 500
+// so failures are diagnosable from both the client and the server logs.
+func recoveryMiddleware() gin.HandlerFunc {
+	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
+		panicErr := fmt.Errorf("panic: %v", recovered)
+		slog.Error("handler panic",
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+			"panic", fmt.Sprint(recovered),
+			"stack", string(debug.Stack()),
+		)
+		_ = c.Error(panicErr)
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+	})
 }
 
 func failLookup(c *gin.Context, err error) {

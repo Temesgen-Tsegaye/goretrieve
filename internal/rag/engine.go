@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,6 +51,27 @@ type Engine struct {
 	closers    []func()
 }
 
+// Entry statuses reported during ingestion progress.
+const (
+	IngestEntryPending    = "pending"
+	IngestEntryProcessing = "processing"
+	IngestEntryPassed     = "passed"
+	IngestEntryFailed     = "failed"
+	IngestEntrySkipped    = "skipped"
+)
+
+// IngestEntry is the status of one file or archive entry during ingestion.
+type IngestEntry struct {
+	File    string `json:"file"`
+	Status  string `json:"status"`
+	Parser  string `json:"parser,omitempty"`
+	DocID   string `json:"doc_id,omitempty"`
+	Chunks  int    `json:"chunks,omitempty"`
+	Tokens  int    `json:"tokens,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
 // IngestOptions are the per-document ingestion settings. Strategy and process
 // options override rag.yaml defaults.
 type IngestOptions struct {
@@ -60,6 +82,9 @@ type IngestOptions struct {
 	ChunkTokenSize *int           `json:"chunk_token_size,omitempty"`
 	ChunkOverlap   *int           `json:"chunk_overlap_token_size,omitempty"`
 	ChunkOptions   map[string]any `json:"chunk_options,omitempty"`
+	// OnEntry, when set, receives per-entry progress updates (pending entries
+	// are planned by the caller; processing/passed/failed/skipped come from here).
+	OnEntry func(IngestEntry) `json:"-"`
 }
 
 // IngestResult summarizes a completed ingestion.
@@ -76,6 +101,20 @@ type IngestResult struct {
 	ParseFormat string             `json:"parse_format,omitempty"`
 	SidecarPath string             `json:"sidecar_path,omitempty"`
 	DurationMS  int64              `json:"duration_ms"`
+}
+
+// IngestIssue reports an archive entry or file that was not ingested.
+type IngestIssue struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
+}
+
+// IngestBatchResult summarizes an upload that may expand into multiple
+// documents (for example a zip archive).
+type IngestBatchResult struct {
+	Results []IngestResult `json:"results"`
+	Errors  []IngestIssue  `json:"errors,omitempty"`
+	Skipped []IngestIssue  `json:"skipped,omitempty"`
 }
 
 // DocumentSummary is the list/detail view of a stored document.
@@ -410,6 +449,7 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	if name == "" {
 		name = "pasted-text.txt"
 	}
+	slog.Info("text ingest start", "name", name, "chars", len(content), "process_options", proc, "doc_id", docID)
 	res, err := e.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
 		DocID:          docID,
 		FilePath:       name,
@@ -420,31 +460,67 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 		ChunkOptions:   chunkOpts,
 	})
 	if err != nil {
+		slog.Warn("text ingest failed", "name", name, "doc_id", docID, "error", err)
 		return nil, err
 	}
 	e.retriever.Invalidate()
-	return ingestResultFrom(docID, name, res, chunking.ParseFormatRaw, "", "", time.Since(start)), nil
+	out := ingestResultFrom(docID, name, res, chunking.ParseFormatRaw, "", "", time.Since(start))
+	slog.Info("text ingest complete", "name", name, "doc_id", docID, "chunks", out.Chunks, "tokens", out.Tokens, "duration_ms", out.DurationMS)
+	return out, nil
 }
 
 // IngestFile parses srcPath with the parser registry and runs the chunking
-// pipeline over its sidecar. displayName is used for routing hints and as the
-// stored file path.
-func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, opts IngestOptions) (*IngestResult, error) {
+// pipeline over its sidecar(s). Zip archives are expanded into one document
+// per entry. displayName is used for routing hints and as the stored file path.
+func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, opts IngestOptions) (*IngestBatchResult, error) {
 	start := time.Now()
 	proc, chunkOpts, err := e.ResolveIngestOptions(opts)
 	if err != nil {
 		return nil, err
 	}
-	docID := strings.TrimSpace(opts.DocID)
-	if docID == "" {
-		h, err := sha256File(srcPath)
-		if err != nil {
-			return nil, fmt.Errorf("rag: hash file: %w", err)
-		}
-		docID = "doc_" + h[:16]
-	}
 	if strings.TrimSpace(displayName) == "" {
 		displayName = filepath.Base(srcPath)
+	}
+
+	srcAbs, err := filepath.Abs(srcPath)
+	if err != nil {
+		srcAbs = filepath.Clean(srcPath)
+	}
+	contentHash, err := sha256File(srcPath)
+	if err != nil {
+		return nil, fmt.Errorf("rag: hash file: %w", err)
+	}
+	sizeBytes := int64(0)
+	if st, statErr := os.Stat(srcPath); statErr == nil {
+		sizeBytes = st.Size()
+	}
+	slog.Info("ingest start",
+		"file", displayName,
+		"bytes", sizeBytes,
+		"process_options", proc,
+		"chunk_options", chunkOpts,
+		"doc_id", strings.TrimSpace(opts.DocID),
+	)
+	baseDocID := strings.TrimSpace(opts.DocID)
+	emit := func(entry IngestEntry) {
+		if opts.OnEntry != nil {
+			opts.OnEntry(entry)
+		}
+	}
+	docIDFor := func(abs string) string {
+		suffix := strings.TrimPrefix(abs, srcAbs)
+		if strings.HasPrefix(suffix, "!") {
+			// Archive entry: derive a stable id from the archive content hash
+			// and the logical path inside the archive (not the temp workspace).
+			if baseDocID != "" {
+				return baseDocID + "_" + sha256Hex(suffix)[:8]
+			}
+			return "doc_" + sha256Hex(contentHash + "|" + suffix)[:16]
+		}
+		if baseDocID != "" {
+			return baseDocID
+		}
+		return "doc_" + contentHash[:16]
 	}
 
 	orch, err := ingest.New(ingest.Options{
@@ -452,47 +528,139 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 		OutputDir:       e.outputDir,
 		Overwrite:       true,
 		Workers:         1,
-		DocID:           func(string) string { return docID },
+		DocID:           docIDFor,
 		LegacyConverter: e.legacyConv,
+		OnStart: func(file string) {
+			label := uploadLabel(file, srcPath, srcAbs, displayName)
+			emit(IngestEntry{File: label, Status: IngestEntryProcessing})
+		},
+		OnResult: func(r ingest.Result) {
+			label := uploadLabel(r.File, srcPath, srcAbs, displayName)
+			attrs := []any{
+				"file", label,
+				"parser", r.Parser,
+				"duration_ms", r.Duration.Milliseconds(),
+			}
+			switch {
+			case r.Err != nil:
+				slog.Warn("ingest entry parse failed", append(attrs, "error", r.Err.Error())...)
+				emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: r.Err.Error()})
+			case r.DuplicateOf != "":
+				dup := uploadLabel(r.DuplicateOf, srcPath, srcAbs, displayName)
+				msg := "duplicate content of " + dup
+				slog.Info("ingest entry skipped", append(attrs, "reason", msg)...)
+				emit(IngestEntry{File: label, Status: IngestEntrySkipped, Message: msg})
+			default:
+				slog.Info("ingest entry parsed", append(attrs, "blocks", r.Blocks, "chars", r.CharCount)...)
+				emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: r.Parser})
+			}
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	results, err := orch.Run(ctx, []string{srcPath})
 	if err != nil {
+		slog.Error("ingest orchestration failed", "file", displayName, "error", err)
 		return nil, err
 	}
-	if len(results) == 0 {
-		return nil, errors.New("rag: parser produced no result")
+
+	batch := &IngestBatchResult{}
+	for _, r := range results {
+		label := uploadLabel(r.File, srcPath, srcAbs, displayName)
+		if r.Err != nil {
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: r.Err.Error()})
+			continue
+		}
+		if r.DuplicateOf != "" {
+			dup := uploadLabel(r.DuplicateOf, srcPath, srcAbs, displayName)
+			batch.Skipped = append(batch.Skipped, IngestIssue{File: label, Message: "duplicate content of " + dup})
+			continue
+		}
+		if r.SidecarPath == "" {
+			slog.Warn("ingest entry missing sidecar", "file", label, "parser", r.Parser)
+			msg := "parser produced no sidecar"
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			continue
+		}
+		docID := r.DocID
+		if docID == "" {
+			slog.Warn("ingest entry missing doc id", "file", label, "parser", r.Parser)
+			msg := "parser produced no document id"
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			continue
+		}
+		blocksPath := filepath.Join(r.SidecarPath, "blocks.jsonl")
+		slog.Debug("ingest entry indexing", "file", label, "doc_id", docID, "blocks_path", blocksPath, "parser", r.Parser)
+		emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: r.Parser, DocID: docID})
+		res, perr := e.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
+			DocID:          docID,
+			FilePath:       label,
+			SourcePath:     label,
+			ParseFormat:    chunking.ParseFormatLightRAG,
+			BlocksPath:     blocksPath,
+			ParseEngine:    r.Parser,
+			ProcessOptions: proc,
+			ChunkOptions:   chunkOpts,
+		})
+		if perr != nil {
+			slog.Warn("ingest entry chunk/embed failed", "file", label, "doc_id", docID, "parser", r.Parser, "error", perr)
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, DocID: docID, Error: perr.Error()})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: perr.Error()})
+			continue
+		}
+		item := ingestResultFrom(docID, label, res, chunking.ParseFormatLightRAG, r.Parser, blocksPath, time.Since(start))
+		slog.Info("ingest entry indexed", "file", label, "doc_id", docID, "chunks", item.Chunks, "tokens", item.Tokens, "parser", r.Parser)
+		emit(IngestEntry{File: label, Status: IngestEntryPassed, Parser: r.Parser, DocID: docID, Chunks: item.Chunks, Tokens: item.Tokens})
+		batch.Results = append(batch.Results, *item)
 	}
-	r := results[0]
-	if r.Err != nil {
-		return nil, fmt.Errorf("rag: parse %s: %w", displayName, r.Err)
+
+	if len(batch.Results) > 0 {
+		e.retriever.Invalidate()
+		slog.Info("ingest complete",
+			"file", displayName,
+			"documents", len(batch.Results),
+			"errors", len(batch.Errors),
+			"skipped", len(batch.Skipped),
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+		return batch, nil
 	}
-	if r.SidecarPath == "" {
-		return nil, fmt.Errorf("rag: parser %q produced no sidecar for %s", r.Parser, displayName)
-	}
-	blocksPath := filepath.Join(r.SidecarPath, "blocks.jsonl")
-	res, err := e.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
-		DocID:          docID,
-		FilePath:       displayName,
-		SourcePath:     displayName,
-		ParseFormat:    chunking.ParseFormatLightRAG,
-		BlocksPath:     blocksPath,
-		ParseEngine:    r.Parser,
-		ProcessOptions: proc,
-		ChunkOptions:   chunkOpts,
-	})
-	if err != nil {
+	if len(batch.Errors) > 0 {
+		err := fmt.Errorf("rag: parse %s: %s", displayName, batch.Errors[0].Message)
+		slog.Error("ingest failed", "file", displayName, "errors", len(batch.Errors), "error", err)
 		return nil, err
 	}
-	e.retriever.Invalidate()
-	return ingestResultFrom(docID, displayName, res, chunking.ParseFormatLightRAG, r.Parser, blocksPath, time.Since(start)), nil
+	if len(batch.Skipped) > 0 {
+		err := fmt.Errorf("rag: no new documents ingested from %s (duplicate content)", displayName)
+		slog.Warn("ingest skipped all entries", "file", displayName, "skipped", len(batch.Skipped))
+		return nil, err
+	}
+	err = errors.New("rag: parser produced no result")
+	slog.Error("ingest failed", "file", displayName, "error", err)
+	return nil, err
+}
+
+// uploadLabel rewrites temp-path provenance (e.g. /tmp/upload-123/bundle.zip!a.txt)
+// to the original upload name (bundle.zip!a.txt).
+func uploadLabel(file, srcPath, srcAbs, displayName string) string {
+	if strings.HasPrefix(file, srcPath) {
+		return displayName + strings.TrimPrefix(file, srcPath)
+	}
+	if strings.HasPrefix(file, srcAbs) {
+		return displayName + strings.TrimPrefix(file, srcAbs)
+	}
+	if file == srcPath || file == srcAbs {
+		return displayName
+	}
+	return file
 }
 
 // IngestUpload streams an uploaded file to a temporary path (keeping its
 // original filename for routing hints) and ingests it.
-func (e *Engine) IngestUpload(ctx context.Context, r io.Reader, filename string, opts IngestOptions) (*IngestResult, error) {
+func (e *Engine) IngestUpload(ctx context.Context, r io.Reader, filename string, opts IngestOptions) (*IngestBatchResult, error) {
 	displayName := sanitizeFilename(filename)
 	dir, err := os.MkdirTemp("", "goretrieve-upload-*")
 	if err != nil {
@@ -839,6 +1007,9 @@ func sanitizeFilename(name string) string {
 	}
 	return name
 }
+
+// SanitizeFilename returns a safe basename for an uploaded file.
+func SanitizeFilename(name string) string { return sanitizeFilename(name) }
 
 func metaInt64(meta map[string]any, key string) int64 {
 	if meta == nil {

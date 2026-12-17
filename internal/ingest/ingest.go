@@ -51,6 +51,9 @@ type Options struct {
 	DocID func(absPath string) string
 	// LegacyConverter, when set, converts .doc/.ppt/.xls/.rtf before routing.
 	LegacyConverter LegacyConverter
+	// OnStart, when set, is called with the display path of each file just
+	// before parsing begins.
+	OnStart func(file string)
 	// OnResult, when set, is called as each file completes. It may be called
 	// concurrently when Workers > 1.
 	OnResult func(Result)
@@ -230,6 +233,9 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	if err := ctx.Err(); err != nil {
 		res.Err = err
 		return res
+	}
+	if o.opts.OnStart != nil {
+		o.opts.OnStart(displayPath(f))
 	}
 
 	parsePath := f.path

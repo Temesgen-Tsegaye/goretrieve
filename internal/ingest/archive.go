@@ -57,9 +57,12 @@ func expandZipArchive(archive fileEntry, workspace string, depth int) ([]fileEnt
 		return nil, fmt.Errorf("zip has %d entries, limit is %d", len(zr.File), maxArchiveEntries)
 	}
 	archiveLabel := displayPath(archive)
-	absArchive, err := filepath.Abs(archive.path)
-	if err != nil {
-		absArchive = archive.path
+	absArchive := archive.abs
+	if absArchive == "" {
+		absArchive, err = filepath.Abs(archive.path)
+		if err != nil {
+			absArchive = archive.path
+		}
 	}
 	destRoot, err := os.MkdirTemp(workspace, "zip-")
 	if err != nil {

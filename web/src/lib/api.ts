@@ -145,6 +145,42 @@ export interface IngestResult {
   duration_ms: number;
 }
 
+export interface IngestIssue {
+  file: string;
+  message: string;
+}
+
+export type IngestEntryStatus = "pending" | "processing" | "passed" | "failed" | "skipped";
+
+export interface IngestEntry {
+  file: string;
+  status: IngestEntryStatus;
+  parser?: string;
+  doc_id?: string;
+  chunks?: number;
+  tokens?: number;
+  error?: string;
+  message?: string;
+}
+
+export interface UploadJob {
+  job_id: string;
+  filename: string;
+  status: "pending" | "running" | "completed" | "failed";
+  entries: IngestEntry[];
+  results?: IngestResult[];
+  errors?: IngestIssue[];
+  skipped?: IngestIssue[];
+  error?: string;
+  duration_ms?: number;
+}
+
+export interface IngestBatchResult {
+  results: IngestResult[];
+  errors?: IngestIssue[];
+  skipped?: IngestIssue[];
+}
+
 export interface IngestTextPayload {
   name?: string;
   content: string;
@@ -202,16 +238,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  ingestFile: (file: File, fields: Record<string, string>) => {
-    const form = new FormData();
-    form.append("file", file);
-    for (const [key, value] of Object.entries(fields)) {
-      if (value !== undefined && value !== null && String(value).trim() !== "") {
-        form.append(key, String(value));
-      }
-    }
-    return request<IngestResult>("/api/documents/file", { method: "POST", body: form });
-  },
+  ingestFile: (file: File, fields: Record<string, string>) =>
+    request<IngestBatchResult>("/api/documents/file", { method: "POST", body: fileForm(file, fields) }),
+  uploadFileJob: (file: File, fields: Record<string, string>) =>
+    request<UploadJob>("/api/documents/file", {
+      method: "POST",
+      body: fileForm(file, fields, { async: "1" }),
+    }),
+  uploadJob: (id: string) => request<UploadJob>(`/api/uploads/${encodeURIComponent(id)}`),
   retrieve: (payload: QueryPayload) =>
     request<RetrieveResult>("/api/retrieve", {
       method: "POST",
@@ -223,3 +257,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
+
+function fileForm(file: File, fields: Record<string, string>, extra?: Record<string, string>): FormData {
+  const form = new FormData();
+  form.append("file", file);
+  for (const [key, value] of Object.entries({ ...fields, ...extra })) {
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      form.append(key, String(value));
+    }
+  }
+  return form;
+}

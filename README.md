@@ -42,7 +42,10 @@ Next.js project in `web/` was scaffolded with `npx create-next-app@latest`
 What the UI does:
 
 - **Ingest** — paste text or upload a file (text, Markdown, CSV, Office, PDF,
-  images, and other formats routed by the parser registry). Choose a chunking
+  images, ZIP archives, and other formats routed by the parser registry). ZIP
+  uploads (including nested archives up to three levels) are expanded and each
+  entry becomes its own document; the upload view renders a live status graph
+  per entry (pending, processing, passed, failed, skipped). Choose a chunking
   strategy (`F`/`R`/`V`/`P`), token size/overlap, and multimodal analysis flags
   (`i`/`t`/`e`). Files are parsed to LightRAG-shaped sidecars under
   `data/extracted` (gitignored) and then chunked.
@@ -128,9 +131,23 @@ ingest:
   output_dir: data/extracted
 ```
 
-Environment overrides: `GORETRIEVE_ADDR`, `GORETRIEVE_STORAGE` (see
-`.env.example`; `.env` is loaded automatically and is gitignored). CLI flags
+Environment overrides: `GORETRIEVE_ADDR`, `GORETRIEVE_STORAGE`, `GORETRIEVE_LOG_LEVEL`
+(see `.env.example`; `.env` is loaded automatically and is gitignored). CLI flags
 `--config` and `--addr` override the file.
+
+### Logs
+
+`rag serve` writes structured text logs to stderr: startup configuration, every
+HTTP request (method, path, status, latency, client IP and handler error), upload
+details and per-entry archive parse/chunk results. Failed entries include the
+file label and error message; processed entries include parser, chunk and token
+counts. Use `GORETRIEVE_LOG_LEVEL=debug` for additional indexing detail:
+
+```bash
+GORETRIEVE_LOG_LEVEL=debug go run ./cmd/rag serve
+# or redirect to a file:
+go run ./cmd/rag serve 2> rag.log
+```
 
 ### Chunking strategies
 
@@ -203,7 +220,8 @@ toggle with the reason.
 | `GET` | `/api/stats` | Document/chunk/token counts and provider info |
 | `GET` | `/api/documents` | List documents (`{"documents": [...], "count": n}`) |
 | `POST` | `/api/documents/text` | Ingest pasted text: `{content, name?, doc_id?, strategy?, process_options?, chunk_token_size?, chunk_overlap_token_size?}` |
-| `POST` | `/api/documents/file` | Multipart upload (`file` plus optional same fields as form values) |
+| `POST` | `/api/documents/file` | Multipart upload (`file` plus optional same fields as form values). Returns `{results, errors?, skipped?}`; ZIP archives expand into one result per entry (max 1000 entries, 1 GiB uncompressed, nesting depth 3), with duplicates reported in `skipped`. Add form field `async=1` to return `202` with an upload job snapshot instead |
+| `GET` | `/api/uploads/:id` | Upload job status: `entries[]` with `pending`/`processing`/`passed`/`failed`/`skipped`, plus per-entry parser, chunks, tokens, doc id and error message; job `status` is `pending`/`running`/`completed`/`failed` |
 | `GET` | `/api/documents/:id` | Document summary plus ordered chunks |
 | `GET` | `/api/documents/:id/chunks` | Ordered chunks only |
 | `DELETE` | `/api/documents/:id` | Delete document, chunks and vectors |

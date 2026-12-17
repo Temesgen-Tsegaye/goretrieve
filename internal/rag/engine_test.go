@@ -1,10 +1,13 @@
 package rag
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -206,16 +209,20 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IngestUpload: %v", err)
 	}
-	if res.Status != "processed" || res.Chunks == 0 {
-		t.Fatalf("upload result = %+v", res)
+	if len(res.Results) != 1 || len(res.Errors) != 0 {
+		t.Fatalf("upload batch = %+v", res)
 	}
-	if res.ParseFormat != "lightrag" || res.ParseEngine != "advanced" {
-		t.Fatalf("parse provenance = %q/%q", res.ParseFormat, res.ParseEngine)
+	item := res.Results[0]
+	if item.Status != "processed" || item.Chunks == 0 {
+		t.Fatalf("upload result = %+v", item)
 	}
-	if res.ChunkMethod != "paragraph_semantic" {
-		t.Fatalf("chunk method = %q", res.ChunkMethod)
+	if item.ParseFormat != "lightrag" || item.ParseEngine != "advanced" {
+		t.Fatalf("parse provenance = %q/%q", item.ParseFormat, item.ParseEngine)
 	}
-	if res.SidecarPath == "" {
+	if item.ChunkMethod != "paragraph_semantic" {
+		t.Fatalf("chunk method = %q", item.ChunkMethod)
+	}
+	if item.SidecarPath == "" {
 		t.Fatal("expected sidecar path")
 	}
 
@@ -223,11 +230,137 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Hits) == 0 || got.Hits[0].DocID != res.DocID {
-		t.Fatalf("retrieval = %+v, want doc %s", got.Hits, res.DocID)
+	if len(got.Hits) == 0 || got.Hits[0].DocID != item.DocID {
+		t.Fatalf("retrieval = %+v, want doc %s", got.Hits, item.DocID)
 	}
 	if got.Hits[0].Heading == nil {
 		t.Fatalf("expected heading provenance on sidecar chunk: %+v", got.Hits[0])
+	}
+}
+
+func TestIngestUploadZipArchive(t *testing.T) {
+	ctx := context.Background()
+	eng := newTestEngine(t)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	writeEntry := func(name, body string) {
+		t.Helper()
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const zipNotes = "Employees receive twenty days of paid annual leave each calendar year. Unused leave rolls over up to five days.\n"
+	writeEntry("notes.txt", zipNotes)
+	writeEntry("docs/finance.md", "# Finance\n\nExpense reports must include itemized receipts and are due within thirty days.\n")
+	writeEntry("copy-of-notes.txt", zipNotes) // duplicate content: skipped
+	// Nested archive should also expand.
+	var inner bytes.Buffer
+	izw := zip.NewWriter(&inner)
+	iw, err := izw.Create("extra.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(iw, "Safety training is mandatory for all drivers each October.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := izw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w, err := zw.Create("inner.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(inner.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []IngestEntry
+	batch, err := eng.IngestUpload(ctx, bytes.NewReader(buf.Bytes()), "bundle.zip", IngestOptions{
+		OnEntry: func(entry IngestEntry) { events = append(events, entry) },
+	})
+	if err != nil {
+		t.Fatalf("IngestUpload zip: %v", err)
+	}
+	eventStatuses := map[string]bool{}
+	finalEvents := map[string]string{}
+	for _, ev := range events {
+		eventStatuses[ev.Status] = true
+		if ev.Status == IngestEntryPassed || ev.Status == IngestEntryFailed || ev.Status == IngestEntrySkipped {
+			finalEvents[ev.File] = ev.Status
+		}
+	}
+	for _, status := range []string{IngestEntryProcessing, IngestEntryPassed, IngestEntrySkipped} {
+		if !eventStatuses[status] {
+			t.Fatalf("missing %q progress event in %+v", status, events)
+		}
+	}
+	if finalEvents["bundle.zip!notes.txt"] != IngestEntryPassed ||
+		finalEvents["bundle.zip!inner.zip!extra.txt"] != IngestEntryPassed ||
+		finalEvents["bundle.zip!copy-of-notes.txt"] != IngestEntrySkipped {
+		t.Fatalf("final progress events = %+v", finalEvents)
+	}
+	if len(batch.Results) != 3 {
+		t.Fatalf("results = %d (%+v), errors=%+v skipped=%+v, want 3", len(batch.Results), batch.Results, batch.Errors, batch.Skipped)
+	}
+	if len(batch.Skipped) != 1 {
+		t.Fatalf("skipped = %+v, want 1 duplicate", batch.Skipped)
+	}
+	if len(batch.Errors) != 0 {
+		t.Fatalf("errors = %+v", batch.Errors)
+	}
+	seenIDs := map[string]bool{}
+	labels := map[string]bool{}
+	for _, res := range batch.Results {
+		if res.DocID == "" || seenIDs[res.DocID] {
+			t.Fatalf("duplicate or empty doc id in %+v", batch.Results)
+		}
+		seenIDs[res.DocID] = true
+		labels[res.FilePath] = true
+		if !strings.HasPrefix(res.FilePath, "bundle.zip!") {
+			t.Fatalf("file path = %q, want bundle.zip! prefix", res.FilePath)
+		}
+		if res.Chunks == 0 || res.Status != "processed" {
+			t.Fatalf("bad result = %+v", res)
+		}
+	}
+	for _, want := range []string{"bundle.zip!notes.txt", "bundle.zip!docs/finance.md", "bundle.zip!inner.zip!extra.txt"} {
+		if !labels[want] {
+			t.Fatalf("missing result label %q in %+v", want, labels)
+		}
+	}
+
+	docs, err := eng.Documents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 3 {
+		t.Fatalf("documents = %d, want 3", len(docs))
+	}
+	got, err := eng.Retrieve(ctx, "safety training drivers October", retrieval.Options{Mode: retrieval.ModeHybrid, TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hits) == 0 || !strings.HasPrefix(got.Hits[0].FilePath, "bundle.zip!inner.zip!extra.txt") {
+		t.Fatalf("nested zip entry not retrievable: %+v", got.Hits)
+	}
+
+	// Re-uploading the same archive produces the same stable doc IDs.
+	again, err := eng.IngestUpload(ctx, bytes.NewReader(buf.Bytes()), "bundle.zip", IngestOptions{})
+	if err != nil {
+		t.Fatalf("re-upload zip: %v", err)
+	}
+	for i, res := range again.Results {
+		if res.DocID != batch.Results[i].DocID {
+			t.Fatalf("doc id changed on re-upload: %q -> %q", batch.Results[i].DocID, res.DocID)
+		}
 	}
 }
 
