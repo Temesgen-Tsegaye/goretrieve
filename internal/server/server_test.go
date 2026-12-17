@@ -20,6 +20,7 @@ func newTestServer(t *testing.T) (http.Handler, *rag.Engine, rag.Config) {
 	cfg.Ingest.OutputDir = t.TempDir()
 	cfg.Embedding.Provider = "local"
 	cfg.Embedding.Dimension = 128
+	cfg.LLM.Enabled = false
 	eng, err := rag.New(t.Context(), cfg, parser.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any) *httpte
 	return rec
 }
 
-func TestIngestAndDeleteFlow(t *testing.T) {
+func TestIngestRetrieveAndDeleteFlow(t *testing.T) {
 	h, _, _ := newTestServer(t)
 
 	health := doJSON(t, h, http.MethodGet, "/api/health", nil)
@@ -98,9 +99,55 @@ func TestIngestAndDeleteFlow(t *testing.T) {
 		t.Fatalf("detail chunks = %d, want %d", len(detail.Chunks), ingested.Chunks)
 	}
 
-	rec = doJSON(t, h, http.MethodGet, "/api/documents/"+ingested.DocID+"/chunks", nil)
+	for _, mode := range []string{"keyword", "vector", "hybrid"} {
+		rec = doJSON(t, h, http.MethodPost, "/api/retrieve", map[string]any{
+			"query": "annual leave roll over",
+			"mode":  mode,
+			"top_k": 3,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("retrieve %s status = %d: %s", mode, rec.Code, rec.Body.String())
+		}
+		var result struct {
+			Mode string `json:"mode"`
+			Hits []struct {
+				ChunkID string  `json:"chunk_id"`
+				DocID   string  `json:"doc_id"`
+				Score   float64 `json:"score"`
+				Content string  `json:"content"`
+			} `json:"hits"`
+			Context string `json:"context"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Mode != mode || len(result.Hits) == 0 || result.Context == "" {
+			t.Fatalf("retrieve %s result = %+v", mode, result)
+		}
+		if result.Hits[0].DocID != ingested.DocID || result.Hits[0].ChunkID == "" {
+			t.Fatalf("retrieve %s top hit = %+v", mode, result.Hits[0])
+		}
+	}
+
+	rec = doJSON(t, h, http.MethodPost, "/api/answer", map[string]any{"query": "annual leave"})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("chunks status = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("answer status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var answer map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer["answer_error"] == nil || answer["hits"] == nil {
+		t.Fatalf("expected hits with answer_error when LLM is disabled: %v", answer)
+	}
+
+	rec = doJSON(t, h, http.MethodPost, "/api/retrieve", map[string]any{"query": ""})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty query status = %d, want 400", rec.Code)
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/retrieve", map[string]any{"query": "x", "mode": "bogus"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad mode status = %d, want 400", rec.Code)
 	}
 
 	rec = doJSON(t, h, http.MethodGet, "/api/documents/missing", nil)
@@ -174,7 +221,7 @@ func TestCORS(t *testing.T) {
 	h, _, cfg := newTestServer(t)
 	origin := cfg.Server.CORSOrigins[0]
 
-	req := httptest.NewRequest(http.MethodOptions, "/api/documents/text", nil)
+	req := httptest.NewRequest(http.MethodOptions, "/api/retrieve", nil)
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()

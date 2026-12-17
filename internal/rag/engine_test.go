@@ -2,11 +2,16 @@ package rag
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"goretrieve/internal/parser"
+	"goretrieve/internal/retrieval"
 )
 
 func newTestEngine(t *testing.T) *Engine {
@@ -17,6 +22,7 @@ func newTestEngine(t *testing.T) *Engine {
 	cfg.Embedding.Dimension = 128
 	cfg.Chunking.ChunkTokenSize = 120
 	cfg.Chunking.ChunkOverlap = 20
+	cfg.LLM.Enabled = false
 	eng, err := New(t.Context(), cfg, parser.Default())
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -40,7 +46,7 @@ The finance team closes the quarterly budget and reconciles every invoice.
 Expense reports must include itemized receipts and are due within thirty days.
 `
 
-func TestIngestTextChunks(t *testing.T) {
+func TestIngestTextChunksAndRetrieval(t *testing.T) {
 	ctx := context.Background()
 	eng := newTestEngine(t)
 
@@ -93,12 +99,102 @@ func TestIngestTextChunks(t *testing.T) {
 		}
 	}
 
-	chunks, err := eng.Chunks(ctx, leave.DocID)
+	for _, mode := range []string{retrieval.ModeKeyword, retrieval.ModeVector, retrieval.ModeHybrid} {
+		res, err := eng.Retrieve(ctx, "annual leave roll over", retrieval.Options{Mode: mode, TopK: 3})
+		if err != nil {
+			t.Fatalf("retrieve %s: %v", mode, err)
+		}
+		if len(res.Hits) == 0 {
+			t.Fatalf("mode %s returned no hits", mode)
+		}
+		if res.Hits[0].DocID != leave.DocID {
+			t.Fatalf("mode %s top doc = %s, want %s", mode, res.Hits[0].DocID, leave.DocID)
+		}
+		if res.Context == "" {
+			t.Fatalf("mode %s empty context", mode)
+		}
+	}
+
+	filtered, err := eng.Retrieve(ctx, "receipts invoices budget", retrieval.Options{Mode: retrieval.ModeHybrid, TopK: 5, DocID: finance.DocID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chunks) != len(detail.Chunks) {
-		t.Fatalf("chunks = %d, want %d", len(chunks), len(detail.Chunks))
+	if len(filtered.Hits) == 0 || filtered.Hits[0].DocID != finance.DocID {
+		t.Fatalf("filtered retrieval = %+v", filtered.Hits)
+	}
+
+	// Answer generation is disabled in this engine; retrieval still works.
+	res, ans, answerErr := eng.Answer(ctx, "How many annual leave days?", retrieval.Options{Mode: retrieval.ModeHybrid})
+	if res == nil || len(res.Hits) == 0 {
+		t.Fatalf("answer retrieval missing: %+v", res)
+	}
+	if ans != nil || answerErr == nil {
+		t.Fatalf("expected disabled answer error, got ans=%v err=%v", ans, answerErr)
+	}
+}
+
+func TestAnswerUsesADKChatClient(t *testing.T) {
+	ctx := context.Background()
+	var gotRequest struct {
+		Model    string `json:"model"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
+			t.Errorf("decode chat request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{
+			"id": "chatcmpl-engine",
+			"object": "chat.completion",
+			"created": 1700000000,
+			"model": "test-model",
+			"choices": [{
+				"index": 0,
+				"message": {"role": "assistant", "content": "Employees receive twenty days [1]."},
+				"finish_reason": "stop"
+			}]
+		}`)
+	}))
+	defer srv.Close()
+
+	cfg := DefaultConfig()
+	cfg.Ingest.OutputDir = t.TempDir()
+	cfg.Embedding.Provider = "local"
+	cfg.Embedding.Dimension = 128
+	cfg.Chunking.ChunkTokenSize = 120
+	cfg.Chunking.ChunkOverlap = 20
+	cfg.LLM.Enabled = true
+	cfg.LLM.BaseURL = srv.URL
+	cfg.LLM.Model = "test-model"
+	cfg.LLM.APIKey = "test-key"
+	cfg.LLM.TimeoutSeconds = 5
+	eng, err := New(ctx, cfg, parser.Default())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(eng.Close)
+
+	if _, err := eng.IngestText(ctx, leavePolicy, IngestOptions{Name: "leave.txt", Strategy: "R"}); err != nil {
+		t.Fatalf("IngestText: %v", err)
+	}
+	res, ans, err := eng.Answer(ctx, "How many annual leave days?", retrieval.Options{Mode: retrieval.ModeHybrid})
+	if err != nil {
+		t.Fatalf("Answer: %v", err)
+	}
+	if ans == nil || ans.Answer != "Employees receive twenty days [1]." || ans.Model != "test-model" {
+		t.Fatalf("answer = %+v", ans)
+	}
+	if res == nil || len(res.Hits) == 0 || res.Context == "" {
+		t.Fatalf("retrieval result = %+v", res)
+	}
+	if gotRequest.Model != "test-model" || len(gotRequest.Messages) != 2 ||
+		gotRequest.Messages[0].Role != "system" || gotRequest.Messages[1].Role != "user" ||
+		!strings.Contains(gotRequest.Messages[1].Content, "How many annual leave days?") {
+		t.Fatalf("chat request = %+v", gotRequest)
 	}
 }
 
@@ -123,22 +219,15 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 		t.Fatal("expected sidecar path")
 	}
 
-	detail, err := eng.GetDocument(ctx, res.DocID)
+	got, err := eng.Retrieve(ctx, "itemized receipts expenses", retrieval.Options{Mode: retrieval.ModeHybrid, TopK: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Chunks) != res.Chunks {
-		t.Fatalf("detail chunks = %d, want %d", len(detail.Chunks), res.Chunks)
+	if len(got.Hits) == 0 || got.Hits[0].DocID != res.DocID {
+		t.Fatalf("retrieval = %+v, want doc %s", got.Hits, res.DocID)
 	}
-	hasHeading := false
-	for _, ch := range detail.Chunks {
-		if ch.Heading != nil {
-			hasHeading = true
-			break
-		}
-	}
-	if !hasHeading {
-		t.Fatalf("expected heading provenance on sidecar chunks: %+v", detail.Chunks)
+	if got.Hits[0].Heading == nil {
+		t.Fatalf("expected heading provenance on sidecar chunk: %+v", got.Hits[0])
 	}
 }
 
@@ -175,6 +264,13 @@ func TestIngestValidationAndDelete(t *testing.T) {
 	}
 	if err := eng.DeleteDocument(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound deleting missing doc, got %v", err)
+	}
+	got, err := eng.Retrieve(ctx, "annual leave", retrieval.Options{Mode: retrieval.ModeHybrid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hits) != 0 {
+		t.Fatalf("deleted document still retrievable: %+v", got.Hits)
 	}
 	st, err := eng.Stats(ctx)
 	if err != nil {

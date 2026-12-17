@@ -1,4 +1,4 @@
-.PHONY: bench build serve \
+.PHONY: bench build serve web-install web-dev web-build web-lint \
 	docling-up docling-down docling-logs postgres-up postgres-down
 
 build:
@@ -6,6 +6,18 @@ build:
 
 serve:
 	go run ./cmd/rag serve
+
+web-install:
+	cd web && npm install
+
+web-dev:
+	cd web && npm run dev
+
+web-build:
+	cd web && npm run build
+
+web-lint:
+	cd web && npm run lint
 
 postgres-up:
 	docker compose --profile postgres up -d postgres

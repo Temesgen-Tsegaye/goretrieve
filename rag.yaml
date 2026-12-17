@@ -45,7 +45,7 @@ ocr:
   render_dpi: 150
 
 # ---------------------------------------------------------------------------
-# Chunking / API settings (used by `rag serve`). The parser settings above
+# Retrieval / API settings (used by `rag serve`). The parser settings above
 # are loaded by the same command, so this file stays the single config.
 # ---------------------------------------------------------------------------
 server:
@@ -65,7 +65,8 @@ storage:
   vector_table: goretrieve_chunks_vdb
 
 embedding:
-  # "local" = dependency-free lexical hashing embeddings (works offline).
+  # "local" = dependency-free lexical hashing embeddings (works offline; cosine
+  # similarity reflects word/bigram overlap, not deep semantics).
   # "ollama" = Ollama /api/embed, e.g. model qwen3-embedding:0.6b (dim 1024).
   # "openai" = any OpenAI-compatible /v1/embeddings endpoint (set dimension and
   # api_key_env to match the model).
@@ -89,6 +90,23 @@ chunking:
   embedding_batch_size: 64
   max_extract_input_tokens: 20480
   min_mm_description_tokens: 100
+
+retrieval:
+  default_mode: hybrid # hybrid | keyword | vector
+  default_top_k: 8
+  max_top_k: 50
+  vector_weight: 0.6
+  keyword_weight: 0.4
+  token_budget: 4000
+
+llm:
+  # Answer generation runs a Google ADK agent (llmagent + runner) against an
+  # OpenAI-compatible Chat Completions model endpoint (DeepSeek by default).
+  enabled: true
+  base_url: https://api.deepseek.com
+  model: deepseek-chat
+  api_key_env: DEEPSEEK_API_KEY # set in .env / environment; never commit keys
+  timeout_seconds: 120
 
 ingest:
   output_dir: data/extracted

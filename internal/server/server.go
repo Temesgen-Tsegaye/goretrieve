@@ -1,4 +1,4 @@
-// Package server exposes the RAG chunking engine over a Gin HTTP API.
+// Package server exposes the RAG engine over a Gin HTTP API.
 package server
 
 import (
@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"goretrieve/internal/rag"
+	"goretrieve/internal/retrieval"
 )
 
 // New builds the Gin engine with API routes and CORS middleware.
@@ -133,6 +134,48 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			c.JSON(http.StatusOK, gin.H{"deleted": c.Param("id")})
 		})
+
+		api.POST("/retrieve", func(c *gin.Context) {
+			req, opts, err := bindQuery(c)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			res, err := engine.Retrieve(c.Request.Context(), req.Query, opts)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		api.POST("/answer", func(c *gin.Context) {
+			req, opts, err := bindQuery(c)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			res, ans, answerErr := engine.Answer(c.Request.Context(), req.Query, opts)
+			if res == nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			out := gin.H{
+				"query":   res.Query,
+				"mode":    res.Mode,
+				"hits":    res.Hits,
+				"context": res.Context,
+				"tokens":  res.Tokens,
+				"took_ms": res.TookMS,
+			}
+			if ans != nil {
+				out["answer"] = ans.Answer
+				out["model"] = ans.Model
+			}
+			if answerErr != nil {
+				out["answer_error"] = answerErr.Error()
+			}
+			c.JSON(http.StatusOK, out)
+		})
 	}
 	return router
 }
@@ -158,6 +201,31 @@ func (r ingestRequest) toOptions() rag.IngestOptions {
 		ChunkOverlap:   r.ChunkOverlap,
 		ChunkOptions:   r.ChunkOptions,
 	}
+}
+
+type queryRequest struct {
+	Query string `json:"query"`
+	Mode  string `json:"mode"`
+	TopK  int    `json:"top_k"`
+	DocID string `json:"doc_id"`
+}
+
+func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
+	var req queryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return req, retrieval.Options{}, err
+	}
+	req.Query = strings.TrimSpace(req.Query)
+	if req.Query == "" {
+		return req, retrieval.Options{}, errors.New("query is required")
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "", "keyword", "naive", "vector", "hybrid":
+	default:
+		return req, retrieval.Options{}, errors.New("mode must be hybrid, keyword or vector")
+	}
+	return req, retrieval.Options{TopK: req.TopK, Mode: req.Mode, DocID: strings.TrimSpace(req.DocID)}, nil
 }
 
 func fail(c *gin.Context, status int, err error) {

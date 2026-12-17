@@ -20,10 +20,10 @@ func newServeCommand(version string) *cobra.Command {
 	var configPath, addr string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Run the Gin HTTP API for chunking and ingestion",
+		Short: "Run the Gin HTTP API for chunking, retrieval and answer generation",
 		Long: "Serve the RAG HTTP API. Documents can be ingested from pasted text or\n" +
-			"uploaded files, chunked with the configured parser engines and embedded\n" +
-			"into the configured KV and vector stores.",
+			"uploaded files, chunked with the configured parser engines, embedded and\n" +
+			"retrieved with keyword, vector or hybrid search.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := rag.Load(configPath)
@@ -55,9 +55,10 @@ func newServeCommand(version string) *cobra.Command {
 
 			errCh := make(chan error, 1)
 			go func() {
-				cmd.Printf("goretrieve API listening on http://%s (storage=%s, embedding=%s/%s)\n",
+				cmd.Printf("goretrieve API listening on http://%s (storage=%s, embedding=%s/%s, llm=%v)\n",
 					displayAddr(cfg.Server.Addr), engine.Info().StorageBackend,
-					engine.Info().EmbeddingProvider, engine.Info().EmbeddingModel)
+					engine.Info().EmbeddingProvider, engine.Info().EmbeddingModel,
+					engine.Info().LLMAvailable)
 				errCh <- srv.ListenAndServe()
 			}()
 

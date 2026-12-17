@@ -1,43 +1,69 @@
 # goretrieve
 
-Memory-efficient document ingestion and chunking for a Go RAG system. The
+Memory-efficient document ingestion and retrieval for a Go RAG system. The
 service parses files into streamed JSONL content blocks, chunks them with
-provenance, embeds and stores them, and exposes ingestion and chunk inspection
-through a Gin HTTP API.
+provenance, embeds and stores them, and exposes hybrid keyword + vector
+retrieval through a Gin HTTP API with a Next.js UI.
 
 ```
-Gin API (internal/server)
-└─ rag.Engine (internal/rag)
-   ├─ parser registry / ingest sidecars
-   ├─ chunking pipeline (strategies, embeddings)
-   └─ KV + vector stores (memory or Postgres/pgvector)
+Next.js UI (web/)  ──/api proxy──▶  Gin API (internal/server)
+                                      └─ rag.Engine (internal/rag)
+                                           ├─ parser registry / ingest sidecars
+                                           ├─ chunking pipeline (strategies, embeddings)
+                                           ├─ KV + vector stores (memory or Postgres/pgvector)
+                                           ├─ retriever (BM25 + vector + hybrid)
+                                           └─ optional answer agent (Google ADK Go + DeepSeek/OpenAI-compatible)
 ```
 
-## Quick start
+## Full stack quick start
 
-Prerequisites: Go 1.27+. No external service is required for the default
-setup: it uses in-memory stores and a built-in lexical (hashing) embedder.
+Prerequisites: Go 1.27+, Node.js 20.9+ (npm). No external service is required
+for the default setup: it uses in-memory stores and a built-in lexical
+(hashing) embedder.
 
 ```bash
-# Optional: OCR fallback / embedding API key / Postgres DSN. See .env.example.
-cp .env.example .env
+# Optional: answer generation via a Google ADK agent (DeepSeek by default).
+cp .env.example .env   # fill DEEPSEEK_API_KEY if you want generated answers
 
-# Gin API on :8080
+# Terminal 1 — Gin API on :8080
 go run ./cmd/rag serve
+
+# Terminal 2 — Next.js UI on :3000
+cd web
+npm install
+npm run dev
 ```
 
-Check the API is running:
+Open <http://localhost:3000>. Next.js proxies `/api/*` to
+`http://localhost:8080` (override with `BACKEND_URL` at build/start time). The
+Next.js project in `web/` was scaffolded with `npx create-next-app@latest`
+(App Router, TypeScript, Tailwind CSS).
 
-```bash
-curl -s http://localhost:8080/api/health
-```
+What the UI does:
+
+- **Ingest** — paste text or upload a file (text, Markdown, CSV, Office, PDF,
+  images, and other formats routed by the parser registry). Choose a chunking
+  strategy (`F`/`R`/`V`/`P`), token size/overlap, and multimodal analysis flags
+  (`i`/`t`/`e`). Files are parsed to LightRAG-shaped sidecars under
+  `data/extracted` (gitignored) and then chunked.
+- **Library** — list documents and statuses, inspect ordered chunks with token
+  counts, heading trails, sidecar references and chunk method, filter/expand
+  content, and delete documents.
+- **Retrieve** — search with `hybrid`, `keyword` (BM25) or `vector` mode, set
+  top-K and optional document filter, inspect per-hit vector/keyword scores and
+  the assembled token-budgeted prompt context. When an answer model is
+  configured, toggle **Generate an answer** to synthesize a cited response from
+  the retrieved chunks.
 
 Useful commands:
 
 ```bash
 make build        # build bin/rag
 make serve        # run the Gin API
-go test ./...     # Go test suite (chunking, engine, HTTP API)
+make web-dev      # run Next.js dev server
+make web-build    # production Next.js build
+make web-lint     # ESLint + TypeScript checks via Next
+go test ./...     # Go test suite (chunking, retrieval, engine, HTTP API)
 ```
 
 Production-ish run:
@@ -45,11 +71,17 @@ Production-ish run:
 ```bash
 go build -o bin/rag ./cmd/rag
 ./bin/rag serve --addr :8080
+
+cd web && npm run build && npm run start   # serves on :3000, proxies /api to :8080
 ```
+
+If the UI is served from a different origin than the API (for example a static
+export), set `NEXT_PUBLIC_API_BASE=http://localhost:8080` when building the
+frontend and add that origin to `server.cors_origins` in `rag.yaml`.
 
 ## Configuration (`rag.yaml`)
 
-The same `rag.yaml` configures both parser engines and the chunking API.
+The same `rag.yaml` configures both parser engines and the retrieval server.
 Additional sections:
 
 ```yaml
@@ -77,6 +109,21 @@ chunking:
   embedding_token_limit: 0   # >0 hard-splits chunks before embedding
   embedding_batch_size: 64
 
+retrieval:
+  default_mode: hybrid       # hybrid | keyword | vector
+  default_top_k: 8
+  max_top_k: 50
+  vector_weight: 0.6
+  keyword_weight: 0.4
+  token_budget: 4000
+
+llm:
+  # Google ADK answer agent over an OpenAI-compatible Chat Completions endpoint.
+  enabled: true
+  base_url: https://api.deepseek.com
+  model: deepseek-chat
+  api_key_env: DEEPSEEK_API_KEY
+
 ingest:
   output_dir: data/extracted
 ```
@@ -96,7 +143,7 @@ Environment overrides: `GORETRIEVE_ADDR`, `GORETRIEVE_STORAGE` (see
 | `C` | legacy/custom fallback | Custom/legacy chunking fallback path |
 
 `process_options` accepts LightRAG letters: `i` (images), `t` (tables), `e`
-(equations), `!` (skip KG), plus at most one chunking selector. The API
+(equations), `!` (skip KG), plus at most one chunking selector. The API/UI
 selects the strategy for you and appends it to the multimodal flags (for
 example `itR`).
 
@@ -135,6 +182,18 @@ GORETRIEVE_STORAGE=postgres go run ./cmd/rag serve
 with an HNSW cosine index, and stores chunk metadata (doc id, file path, order)
 for filtering.
 
+### Answer generation
+
+`POST /api/answer` retrieves chunks, assembles the token-budgeted context and
+asks a Google ADK (Agent Development Kit for Go) answer agent to answer using
+only that context, citing chunk labels like `[1]`. The agent uses ADK's
+`llmagent` + `runner` orchestration with its OpenAI-compatible Chat Completions
+model connector (`model/openaimodel`), so `llm.base_url`, `llm.model` and
+`llm.api_key_env` remain DeepSeek/OpenAI-compatible. If `llm.enabled` is false
+or the API key is missing, retrieval still works; `/api/answer` returns `200`
+with `hits`/`context` and an `answer_error`, and the UI disables the answer
+toggle with the reason.
+
 ## HTTP API
 
 | Method | Path | Description |
@@ -148,6 +207,8 @@ for filtering.
 | `GET` | `/api/documents/:id` | Document summary plus ordered chunks |
 | `GET` | `/api/documents/:id/chunks` | Ordered chunks only |
 | `DELETE` | `/api/documents/:id` | Delete document, chunks and vectors |
+| `POST` | `/api/retrieve` | `{query, mode?, top_k?, doc_id?}` → hits, context, token usage |
+| `POST` | `/api/answer` | Same payload → retrieval plus optional `answer`, `model` or `answer_error` |
 
 Ingestion is content-addressed: text uses `doc_<content-hash>` and files use
 `doc_<file-hash>` unless a `doc_id` is supplied. Re-ingesting identical content
@@ -155,13 +216,15 @@ replaces the document's chunks and vectors.
 
 ### Scope notes
 
+- Retrieval currently operates over **chunks** with BM25, vector and hybrid
+  modes. LightRAG entity/relation extraction and graph modes are not part of
+  this service yet; `doc_status` and KV namespaces are already shaped for that
+  downstream phase.
 - Strategies `V` and `P`, and multimodal chunking, depend on the configured
   embedder and structured sidecars. With local hashing embeddings `V` is
   lexical rather than semantic; pasted text has no sidecars so `P` falls back.
 - `memory` storage is per-process; use PostgreSQL for durable data across
   restarts.
-- LightRAG entity/relation extraction is not part of this service yet;
-  `doc_status` and KV namespaces are already shaped for that downstream phase.
 
 ## Parser engines
 

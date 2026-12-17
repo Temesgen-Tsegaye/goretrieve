@@ -23,14 +23,16 @@ import (
 	"goretrieve/internal/convert"
 	"goretrieve/internal/embedding"
 	"goretrieve/internal/ingest"
+	"goretrieve/internal/llm"
 	"goretrieve/internal/parser"
+	"goretrieve/internal/retrieval"
 )
 
 // ErrNotFound reports a missing document.
 var ErrNotFound = errors.New("rag: document not found")
 
-// Engine is the document service: parsing, chunking, embedding and storage
-// share one set of stores and configuration.
+// Engine is the document service: parsing, chunking, embedding, storage and
+// retrieval share one set of stores and configuration.
 type Engine struct {
 	cfg        Config
 	parserCfg  parser.Config
@@ -40,6 +42,8 @@ type Engine struct {
 	embedder   chunking.Embedder
 	tokenizer  chunking.Tokenizer
 	pipeline   *chunking.Pipeline
+	retriever  *retrieval.Retriever
+	chat       *llm.Client
 	legacyConv ingest.LegacyConverter
 	outputDir  string
 	started    time.Time
@@ -109,6 +113,8 @@ type Stats struct {
 	EmbeddingProvider  string `json:"embedding_provider"`
 	EmbeddingModel     string `json:"embedding_model"`
 	EmbeddingDimension int    `json:"embedding_dimension"`
+	LLMModel           string `json:"llm_model"`
+	LLMAvailable       bool   `json:"llm_available"`
 }
 
 // Info is the public runtime configuration (no secrets).
@@ -117,13 +123,23 @@ type Info struct {
 	EmbeddingProvider       string   `json:"embedding_provider"`
 	EmbeddingModel          string   `json:"embedding_model"`
 	EmbeddingDimension      int      `json:"embedding_dimension"`
+	LLMModel                string   `json:"llm_model"`
+	LLMAvailable            bool     `json:"llm_available"`
+	LLMError                string   `json:"llm_error,omitempty"`
 	DefaultStrategy         string   `json:"default_strategy"`
 	ChunkTokenSize          int      `json:"chunk_token_size"`
 	ChunkOverlap            int      `json:"chunk_overlap_token_size"`
 	EmbeddingTokenLimit     int      `json:"embedding_token_limit"`
 	EmbeddingBatchSize      int      `json:"embedding_batch_size"`
+	DefaultMode             string   `json:"default_mode"`
+	DefaultTopK             int      `json:"default_top_k"`
+	MaxTopK                 int      `json:"max_top_k"`
+	VectorWeight            float64  `json:"vector_weight"`
+	KeywordWeight           float64  `json:"keyword_weight"`
+	TokenBudget             int      `json:"token_budget"`
 	OutputDir               string   `json:"output_dir"`
 	SupportedStrategies     []string `json:"supported_strategies"`
+	SupportedModes          []string `json:"supported_modes"`
 	SupportedProcessOptions []string `json:"supported_process_options"`
 }
 
@@ -210,6 +226,15 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		return nil, err
 	}
 	e.pipeline = pipe
+	e.retriever = retrieval.New(e.kv, e.vector, e.embedder, e.tokenizer, retrieval.Config{
+		DefaultMode:   cfg.Retrieval.DefaultMode,
+		DefaultTopK:   cfg.Retrieval.DefaultTopK,
+		MaxTopK:       cfg.Retrieval.MaxTopK,
+		VectorWeight:  cfg.Retrieval.VectorWeight,
+		KeywordWeight: cfg.Retrieval.KeywordWeight,
+		TokenBudget:   cfg.Retrieval.TokenBudget,
+	})
+	e.chat = llm.New(cfg.toLLMConfig())
 
 	if parserCfg.Converter.Enabled {
 		conv, err := convert.New(parserCfg.Converter.Path, time.Duration(parserCfg.Converter.TimeoutSeconds)*time.Second)
@@ -250,20 +275,39 @@ func (e *Engine) Uptime() time.Duration { return time.Since(e.started) }
 // Config returns a copy of the resolved configuration.
 func (e *Engine) Config() Config { return e.cfg }
 
+// Retriever exposes the configured retriever (used by tests).
+func (e *Engine) Retriever() *retrieval.Retriever { return e.retriever }
+
 // Info returns public configuration and capabilities.
 func (e *Engine) Info() Info {
+	llmErr := e.chat.Available()
+	llmAvailable := llmErr == nil
+	llmErrMsg := ""
+	if llmErr != nil {
+		llmErrMsg = llmErr.Error()
+	}
 	return Info{
 		StorageBackend:          e.cfg.Storage.Backend,
 		EmbeddingProvider:       e.cfg.Embedding.Provider,
 		EmbeddingModel:          e.embedder.ModelID(),
 		EmbeddingDimension:      e.embedder.Dimension(),
+		LLMModel:                e.chat.Model(),
+		LLMAvailable:            llmAvailable,
+		LLMError:                llmErrMsg,
 		DefaultStrategy:         e.cfg.Chunking.DefaultStrategy,
 		ChunkTokenSize:          e.cfg.Chunking.ChunkTokenSize,
 		ChunkOverlap:            e.cfg.Chunking.ChunkOverlap,
 		EmbeddingTokenLimit:     e.cfg.Chunking.EmbeddingTokenLimit,
 		EmbeddingBatchSize:      e.cfg.Chunking.EmbeddingBatchSize,
+		DefaultMode:             e.cfg.Retrieval.DefaultMode,
+		DefaultTopK:             e.cfg.Retrieval.DefaultTopK,
+		MaxTopK:                 e.cfg.Retrieval.MaxTopK,
+		VectorWeight:            e.cfg.Retrieval.VectorWeight,
+		KeywordWeight:           e.cfg.Retrieval.KeywordWeight,
+		TokenBudget:             e.cfg.Retrieval.TokenBudget,
 		OutputDir:               e.outputDir,
 		SupportedStrategies:     []string{"F", "R", "V", "P", "C"},
+		SupportedModes:          []string{"hybrid", "keyword", "vector"},
 		SupportedProcessOptions: []string{"i", "t", "e", "!"},
 	}
 }
@@ -378,6 +422,7 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	if err != nil {
 		return nil, err
 	}
+	e.retriever.Invalidate()
 	return ingestResultFrom(docID, name, res, chunking.ParseFormatRaw, "", "", time.Since(start)), nil
 }
 
@@ -441,6 +486,7 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 	if err != nil {
 		return nil, err
 	}
+	e.retriever.Invalidate()
 	return ingestResultFrom(docID, displayName, res, chunking.ParseFormatLightRAG, r.Parser, blocksPath, time.Since(start)), nil
 }
 
@@ -491,6 +537,31 @@ func ingestResultFrom(docID, filePath string, res *chunking.ProcessResult, parse
 		SidecarPath: sidecarPath,
 		DurationMS:  dur.Milliseconds(),
 	}
+}
+
+// Retrieve runs a retrieval query.
+func (e *Engine) Retrieve(ctx context.Context, query string, opts retrieval.Options) (*retrieval.Result, error) {
+	return e.retriever.Search(ctx, query, opts)
+}
+
+// Answer retrieves context for query and asks the configured LLM to answer.
+// It returns the retrieval result even when answer generation fails.
+func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Options) (*retrieval.Result, *llm.Answer, error) {
+	res, err := e.retriever.Search(ctx, query, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(res.Hits) == 0 {
+		return res, nil, errors.New("rag: no relevant chunks found")
+	}
+	if err := e.chat.Available(); err != nil {
+		return res, nil, err
+	}
+	ans, err := e.chat.Answer(ctx, query, res.Context)
+	if err != nil {
+		return res, nil, err
+	}
+	return res, ans, nil
 }
 
 // Documents lists all stored documents, newest first.
@@ -672,6 +743,7 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string) error {
 	if !statusOK && len(keys) == 0 {
 		return ErrNotFound
 	}
+	e.retriever.Invalidate()
 	return nil
 }
 
@@ -687,6 +759,8 @@ func (e *Engine) Stats(ctx context.Context) (*Stats, error) {
 		EmbeddingProvider:  e.cfg.Embedding.Provider,
 		EmbeddingModel:     e.embedder.ModelID(),
 		EmbeddingDimension: e.embedder.Dimension(),
+		LLMModel:           e.chat.Model(),
+		LLMAvailable:       e.chat.Available() == nil,
 	}
 	for _, d := range docs {
 		switch d.Status {

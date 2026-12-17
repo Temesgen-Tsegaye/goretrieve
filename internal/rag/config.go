@@ -1,5 +1,5 @@
-// Package rag wires the parser, chunking pipeline, storage adapters and
-// embedding provider into the document service used by the HTTP API.
+// Package rag wires the parser, chunking pipeline, storage adapters, embedding
+// provider and retriever into the document service used by the HTTP API.
 package rag
 
 import (
@@ -7,16 +7,20 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"goretrieve/internal/llm"
 )
 
-// Config is the chunking/server portion of rag.yaml. The parser sections in
-// the same file are loaded separately by parser.Load; unknown keys are ignored
-// here.
+// Config is the chunking/retrieval/server portion of rag.yaml. The parser
+// sections in the same file are loaded separately by parser.Load; unknown keys
+// are ignored here.
 type Config struct {
 	Server    ServerConfig    `yaml:"server" json:"server"`
 	Storage   StorageConfig   `yaml:"storage" json:"storage"`
 	Embedding EmbeddingConfig `yaml:"embedding" json:"embedding"`
 	Chunking  ChunkingConfig  `yaml:"chunking" json:"chunking"`
+	Retrieval RetrievalConfig `yaml:"retrieval" json:"retrieval"`
+	LLM       LLMConfig       `yaml:"llm" json:"llm"`
 	Ingest    IngestConfig    `yaml:"ingest" json:"ingest"`
 }
 
@@ -66,6 +70,28 @@ type ChunkingConfig struct {
 	ChunkOptions           map[string]any `yaml:"chunk_options" json:"chunk_options,omitempty"`
 }
 
+// RetrievalConfig holds retrieval defaults.
+type RetrievalConfig struct {
+	DefaultMode   string  `yaml:"default_mode" json:"default_mode"`
+	DefaultTopK   int     `yaml:"default_top_k" json:"default_top_k"`
+	MaxTopK       int     `yaml:"max_top_k" json:"max_top_k"`
+	VectorWeight  float64 `yaml:"vector_weight" json:"vector_weight"`
+	KeywordWeight float64 `yaml:"keyword_weight" json:"keyword_weight"`
+	TokenBudget   int     `yaml:"token_budget" json:"token_budget"`
+}
+
+// LLMConfig configures ADK answer generation over an OpenAI-compatible chat
+// completion endpoint.
+type LLMConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	BaseURL        string `yaml:"base_url" json:"base_url"`
+	Model          string `yaml:"model" json:"model"`
+	APIKey         string `yaml:"api_key" json:"-"`
+	APIKeyEnv      string `yaml:"api_key_env" json:"api_key_env"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	SystemPrompt   string `yaml:"system_prompt" json:"-"`
+}
+
 // IngestConfig configures parser output locations.
 type IngestConfig struct {
 	OutputDir string `yaml:"output_dir" json:"output_dir"`
@@ -73,7 +99,8 @@ type IngestConfig struct {
 }
 
 // DefaultConfig returns the built-in configuration. Local settings work
-// without any external service: hashing embeddings and in-memory storage.
+// without any external service: hashing embeddings, BM25/vector retrieval and
+// in-memory storage.
 func DefaultConfig() Config {
 	return Config{
 		Server: ServerConfig{
@@ -102,6 +129,21 @@ func DefaultConfig() Config {
 			MaxExtractInputTokens:  20480,
 			MinMMDescriptionTokens: 100,
 		},
+		Retrieval: RetrievalConfig{
+			DefaultMode:   "hybrid",
+			DefaultTopK:   8,
+			MaxTopK:       50,
+			VectorWeight:  0.6,
+			KeywordWeight: 0.4,
+			TokenBudget:   4000,
+		},
+		LLM: LLMConfig{
+			Enabled:        true,
+			BaseURL:        "https://api.deepseek.com",
+			Model:          "deepseek-chat",
+			APIKeyEnv:      "DEEPSEEK_API_KEY",
+			TimeoutSeconds: 120,
+		},
 		Ingest: IngestConfig{
 			OutputDir: "data/extracted",
 			Workers:   1,
@@ -109,7 +151,7 @@ func DefaultConfig() Config {
 	}
 }
 
-// Load reads the chunking/server sections from path. When path is empty it
+// Load reads the retrieval/server sections from path. When path is empty it
 // uses rag.yaml if present, otherwise the built-in defaults.
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
@@ -205,6 +247,51 @@ func (c *Config) Normalize() {
 		c.Chunking.MinMMDescriptionTokens = d.Chunking.MinMMDescriptionTokens
 	}
 
+	c.Retrieval.DefaultMode = strings.ToLower(strings.TrimSpace(c.Retrieval.DefaultMode))
+	if c.Retrieval.DefaultMode == "naive" {
+		c.Retrieval.DefaultMode = "keyword"
+	}
+	switch c.Retrieval.DefaultMode {
+	case "keyword", "vector", "hybrid":
+	default:
+		c.Retrieval.DefaultMode = d.Retrieval.DefaultMode
+	}
+	if c.Retrieval.DefaultTopK <= 0 {
+		c.Retrieval.DefaultTopK = d.Retrieval.DefaultTopK
+	}
+	if c.Retrieval.MaxTopK <= 0 {
+		c.Retrieval.MaxTopK = d.Retrieval.MaxTopK
+	}
+	if c.Retrieval.MaxTopK < c.Retrieval.DefaultTopK {
+		c.Retrieval.MaxTopK = c.Retrieval.DefaultTopK
+	}
+	if c.Retrieval.VectorWeight < 0 {
+		c.Retrieval.VectorWeight = 0
+	}
+	if c.Retrieval.KeywordWeight < 0 {
+		c.Retrieval.KeywordWeight = 0
+	}
+	if c.Retrieval.VectorWeight == 0 && c.Retrieval.KeywordWeight == 0 {
+		c.Retrieval.VectorWeight = d.Retrieval.VectorWeight
+		c.Retrieval.KeywordWeight = d.Retrieval.KeywordWeight
+	}
+	if c.Retrieval.TokenBudget <= 0 {
+		c.Retrieval.TokenBudget = d.Retrieval.TokenBudget
+	}
+
+	if strings.TrimSpace(c.LLM.BaseURL) == "" {
+		c.LLM.BaseURL = d.LLM.BaseURL
+	}
+	if strings.TrimSpace(c.LLM.Model) == "" {
+		c.LLM.Model = d.LLM.Model
+	}
+	if strings.TrimSpace(c.LLM.APIKeyEnv) == "" {
+		c.LLM.APIKeyEnv = d.LLM.APIKeyEnv
+	}
+	if c.LLM.TimeoutSeconds <= 0 {
+		c.LLM.TimeoutSeconds = d.LLM.TimeoutSeconds
+	}
+
 	if strings.TrimSpace(c.Ingest.OutputDir) == "" {
 		c.Ingest.OutputDir = d.Ingest.OutputDir
 	}
@@ -221,5 +308,17 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("GORETRIEVE_STORAGE"))); v != "" {
 		c.Storage.Backend = v
+	}
+}
+
+func (c Config) toLLMConfig() llm.Config {
+	return llm.Config{
+		Enabled:        c.LLM.Enabled,
+		BaseURL:        c.LLM.BaseURL,
+		Model:          c.LLM.Model,
+		APIKey:         c.LLM.APIKey,
+		APIKeyEnv:      c.LLM.APIKeyEnv,
+		TimeoutSeconds: c.LLM.TimeoutSeconds,
+		SystemPrompt:   c.LLM.SystemPrompt,
 	}
 }
