@@ -563,6 +563,62 @@ func TestMultimodalChunks(t *testing.T) {
 	}
 }
 
+func TestRecursiveBackfillPreservesBlockBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	longBlock := strings.Repeat("truck 3-AA-39126 departed Addis odo 261976 km ", 6)
+	blocks := []Block{
+		{Type: "content", BlockID: "b1", Content: "FIELD LOGBOOK VOLUME 01"},
+		{Type: "content", BlockID: "b2", Content: longBlock},
+		{Type: "content", BlockID: "b3", Content: "FIELD LOGBOOK VOLUME 02"},
+		{Type: "content", BlockID: "b4", Content: "Page 2 final entry"},
+	}
+	blocksPath := writeSidecar(t, dir, "doc", blocks, nil, nil, nil)
+	sidecar, err := ReadSidecar(blocksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := sidecar.MergedContent()
+
+	pieces := splitRecursive(RuneTokenizer{}, content, 60, defaultRSeparators)
+	if got := strings.Join(pieces, ""); got != content {
+		t.Fatalf("recursive split lost whitespace:\n got %q\nwant %q", got, content)
+	}
+
+	c := newTestChunker()
+	out, err := c.Chunk(context.Background(), ChunkInput{
+		DocID:          "doc1",
+		FilePath:       "logbook.pdf",
+		BlocksPath:     blocksPath,
+		ParseFormat:    ParseFormatLightRAG,
+		Content:        content,
+		ProcessOptions: "R",
+		ChunkOptions: map[string]any{
+			"chunk_token_size":         60,
+			"chunk_overlap_token_size": 12,
+		},
+	})
+	if err != nil {
+		t.Fatalf("recursive chunking with sidecar refs: %v", err)
+	}
+	if len(out.Ordered) < 2 {
+		t.Fatalf("expected multiple chunks, got %d", len(out.Ordered))
+	}
+	seen := map[string]bool{}
+	for _, ch := range out.Ordered {
+		if ch.Sidecar == nil || len(ch.Sidecar.Refs) == 0 {
+			t.Fatalf("chunk missing sidecar ref: %+v", ch)
+		}
+		for _, ref := range ch.Sidecar.Refs {
+			seen[ref.ID] = true
+		}
+	}
+	for _, id := range []string{"b1", "b2", "b3", "b4"} {
+		if !seen[id] {
+			t.Errorf("missing sidecar ref %q in %+v", id, out.Ordered)
+		}
+	}
+}
+
 func TestBackfillChunkRefs(t *testing.T) {
 	dir := t.TempDir()
 	blocks := []Block{

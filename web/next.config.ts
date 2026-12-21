@@ -7,6 +7,12 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: root,
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    // Allow large document/ZIP uploads through the /api proxy. Next.js
+    // defaults to buffering only the first 10 MB, which truncates uploads
+    // and makes the backend fail with "unexpected EOF".
+    proxyClientMaxBodySize: "1gb",
+  },
   async rewrites() {
     return [
       {

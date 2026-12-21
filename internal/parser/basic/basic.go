@@ -1,8 +1,7 @@
-// Package basic implements the lightweight Basic parser: best-effort plain-text
-// extraction from any format that has an extractable text layer. It streams
-// input, preserves paragraph boundaries where practical, and returns an error
-// only when a file yields no readable text (images, scanned PDFs, binary
-// legacy Office).
+// Package basic implements the lightweight Basic parser: plain-text and markup
+// extraction only. It streams input, strips markup where applicable, preserves
+// paragraph boundaries, and never attempts structured office/PDF/image
+// extraction; those formats belong to the Advanced or Docling engines.
 package basic
 
 import (
@@ -19,25 +18,17 @@ import (
 	"golang.org/x/net/html"
 
 	"goretrieve/internal/document"
-	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 )
 
 // Basic extracts readable plain text without attempting layout reconstruction.
 type Basic struct {
 	limits parser.LimitsConfig
-	ocr    *ocr.Client
 }
 
 // New returns a Basic parser configured with the given limits.
 func New(limits parser.LimitsConfig) *Basic {
 	return &Basic{limits: limits}
-}
-
-// NewWithOCR returns a Basic parser that can OCR images and scanned PDFs when
-// the optional OCR client is available.
-func NewWithOCR(limits parser.LimitsConfig, client *ocr.Client) *Basic {
-	return &Basic{limits: limits, ocr: client}
 }
 
 // Parse implements parser.Parser.
@@ -48,6 +39,9 @@ func (b *Basic) Parse(ctx context.Context, req parser.ParseRequest, sink parser.
 	ext, err := parser.ExtensionOf(req.FilePath)
 	if err != nil {
 		return nil, err
+	}
+	if !parser.BasicSupports(ext) {
+		return nil, &parser.UnsupportedError{Parser: "basic", Ext: ext, Path: req.FilePath}
 	}
 
 	f, err := os.Open(req.FilePath)
@@ -77,46 +71,15 @@ func (b *Basic) Parse(ctx context.Context, req parser.ParseRequest, sink parser.
 	case ext == "xml":
 		e.element = "xml"
 		err = b.emitXML(ctx, e, f)
-	case isImage(ext):
-		err = b.emitImageOCR(ctx, e, req.FilePath)
-	case ext == "pdf" || ext == "docx" || ext == "pptx" || ext == "xlsx" || ext == "epub":
-		e.element = "docling"
-		err = b.emitLibrary(ctx, e, ext, f)
-		if err == nil && e.seq == 0 {
-			if ext == "pdf" && b.ocrAvailable() {
-				err = b.emitPDFOCR(ctx, e, req.FilePath)
-			} else if ext == "pdf" {
-				err = &parser.NoTextError{Path: req.FilePath, Format: "pdf"}
-			} else {
-				err = &parser.NoTextError{Path: req.FilePath, Format: ext}
-			}
-		}
-	case isODF(ext):
-		err = b.emitZipXML(ctx, e, ext, f)
 	case parser.IsPlainText(ext):
 		err = b.emitText(ctx, e, f)
 	default:
-		if parser.BasicSupports(ext) {
-			return nil, &parser.NotImplementedError{Parser: "basic", Ext: ext, Path: req.FilePath}
-		}
 		return nil, &parser.UnsupportedError{Parser: "basic", Ext: ext, Path: req.FilePath}
 	}
 	if err != nil {
 		return nil, err
 	}
 	return e.finish()
-}
-
-func isImage(ext string) bool {
-	switch ext {
-	case "png", "jpg", "jpeg", "tiff", "tif", "webp", "bmp", "gif":
-		return true
-	}
-	return false
-}
-
-func (b *Basic) ocrAvailable() bool {
-	return b.ocr != nil && b.ocr.Available() == nil
 }
 
 func (b *Basic) maxBlockBytes() int {
@@ -293,7 +256,6 @@ type emitter struct {
 	element   string
 	page      int
 	pageCount int
-	ocrUsed   bool
 	maxBlock  int
 	builder   strings.Builder
 	dirty     bool
@@ -372,9 +334,6 @@ func (e *emitter) emit(s string) error {
 func (e *emitter) metadata() *document.Metadata {
 	ext, _ := parser.ExtensionOf(e.req.OriginalPath())
 	extra := map[string]any{"extension": ext}
-	if e.ocrUsed {
-		extra["ocr"] = "vision"
-	}
 	return &document.Metadata{
 		DocID:       e.req.DocID,
 		Path:        e.req.OriginalPath(),

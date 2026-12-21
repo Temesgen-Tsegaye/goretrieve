@@ -24,22 +24,25 @@ func ImageExtensions() []string { return append([]string(nil), imageExtensions..
 // MailExtensions returns the email formats the Advanced engine supports.
 func MailExtensions() []string { return append([]string(nil), mailExtensions...) }
 
-// BasicExtensions reports the file extensions the Basic engine targets.
+// BasicExtensions reports the plain-text formats the Basic engine targets.
+// Basic deliberately handles only readable text and markup; binary office,
+// PDF, archive and image formats belong to Advanced or Docling.
 func BasicExtensions() []string {
-	out := make([]string, 0, len(textExtensions)+len(codeExtensions)+len(dataExtensions)+len(markupExtensions)+len(officeExtensions))
+	out := make([]string, 0, len(textExtensions)+len(codeExtensions)+len(dataExtensions)+len(markupExtensions))
 	out = append(out, textExtensions...)
 	out = append(out, codeExtensions...)
 	out = append(out, dataExtensions...)
 	out = append(out, markupExtensions...)
-	out = append(out, officeExtensions...)
 	return out
 }
 
 // AdvancedExtensions reports the file extensions the Advanced engine targets.
-// It targets the same set as Basic plus legacy binary Office formats handled by
-// the pure-Go library, and produces structured output.
+// It covers plain text plus structured office/PDF/EPUB and legacy binary
+// formats handled by the local pure-Go library.
 func AdvancedExtensions() []string {
-	return append(BasicExtensions(), "doc", "xls")
+	out := append(BasicExtensions(), officeExtensions...)
+	out = append(out, "doc", "xls")
+	return out
 }
 
 // PlainTextExtensions are the formats Basic streams as raw text without markup.
@@ -78,10 +81,6 @@ func IsPlainText(ext string) bool { return containsStr(PlainTextExtensions(), no
 // are implemented.
 func BuiltinEngineSpecs(cfg Config) []EngineSpec {
 	basicExts := BasicExtensions()
-	if cfg.OCR.Enabled {
-		// With OCR configured, Basic can extract text from images as well.
-		basicExts = append(append([]string(nil), basicExts...), imageExtensions...)
-	}
 	advExts := append(AdvancedExtensions(), mailExtensions...)
 	return []EngineSpec{
 		{Name: "basic", Extensions: basicExts},

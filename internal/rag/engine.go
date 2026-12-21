@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -49,12 +51,19 @@ type Engine struct {
 	outputDir  string
 	started    time.Time
 	closers    []func()
+
+	defaultRouting parser.RoutingConfig
+	routingMu      sync.Mutex
+
+	runtimeMu sync.Mutex
+	runtimes  map[string]*projectRuntime
 }
 
 // Entry statuses reported during ingestion progress.
 const (
 	IngestEntryPending    = "pending"
 	IngestEntryProcessing = "processing"
+	IngestEntryParsed     = "parsed"
 	IngestEntryPassed     = "passed"
 	IngestEntryFailed     = "failed"
 	IngestEntrySkipped    = "skipped"
@@ -75,6 +84,7 @@ type IngestEntry struct {
 // IngestOptions are the per-document ingestion settings. Strategy and process
 // options override rag.yaml defaults.
 type IngestOptions struct {
+	ProjectID      string         `json:"project_id,omitempty"`
 	DocID          string         `json:"doc_id,omitempty"`
 	Name           string         `json:"name,omitempty"`
 	ProcessOptions string         `json:"process_options,omitempty"`
@@ -89,6 +99,7 @@ type IngestOptions struct {
 
 // IngestResult summarizes a completed ingestion.
 type IngestResult struct {
+	ProjectID   string             `json:"project_id,omitempty"`
 	DocID       string             `json:"doc_id"`
 	FilePath    string             `json:"file_path"`
 	Status      chunking.DocStatus `json:"status"`
@@ -117,8 +128,27 @@ type IngestBatchResult struct {
 	Skipped []IngestIssue  `json:"skipped,omitempty"`
 }
 
+// ParsedDocument is a parsed archive entry or file whose LightRAG sidecar is
+// ready to be chunked in a separate step. BlocksPath is intentionally omitted
+// from JSON; it is server-local state.
+type ParsedDocument struct {
+	ProjectID  string `json:"project_id,omitempty"`
+	File       string `json:"file"`
+	DocID      string `json:"doc_id"`
+	Parser     string `json:"parser,omitempty"`
+	BlocksPath string `json:"-"`
+}
+
+// ParseBatchResult summarizes a parse-only run over a file or archive.
+type ParseBatchResult struct {
+	Documents []ParsedDocument `json:"documents"`
+	Errors    []IngestIssue    `json:"errors,omitempty"`
+	Skipped   []IngestIssue    `json:"skipped,omitempty"`
+}
+
 // DocumentSummary is the list/detail view of a stored document.
 type DocumentSummary struct {
+	ProjectID         string             `json:"project_id,omitempty"`
 	DocID             string             `json:"doc_id"`
 	FilePath          string             `json:"file_path"`
 	Status            chunking.DocStatus `json:"status"`
@@ -143,6 +173,7 @@ type DocumentDetail struct {
 
 // Stats is the dashboard summary.
 type Stats struct {
+	ProjectID          string `json:"project_id,omitempty"`
 	Documents          int    `json:"documents"`
 	Processed          int    `json:"processed"`
 	Failed             int    `json:"failed"`
@@ -196,12 +227,14 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 	}
 
 	e := &Engine{
-		cfg:       cfg,
-		parserCfg: parserCfg,
-		registry:  reg,
-		embedder:  embedder,
-		tokenizer: chunking.RuneTokenizer{},
-		started:   time.Now(),
+		cfg:            cfg,
+		parserCfg:      parserCfg,
+		registry:       reg,
+		embedder:       embedder,
+		tokenizer:      chunking.RuneTokenizer{},
+		started:        time.Now(),
+		defaultRouting: reg.RoutingConfig(),
+		runtimes:       map[string]*projectRuntime{},
 	}
 
 	switch cfg.Storage.Backend {
@@ -241,6 +274,29 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		e.kv, e.vector = kv, vec
 	default:
 		return nil, fmt.Errorf("rag: unsupported storage backend %q (use memory or postgres)", cfg.Storage.Backend)
+	}
+
+	if err := EnsureDefaultProject(ctx, e.kv); err != nil {
+		e.Close()
+		return nil, err
+	}
+
+	// The KV database is the source of truth for parser routing and fallback
+	// settings once seeded from rag.yaml. This makes changes made through the
+	// HTTP API or CLI apply to subsequent ingests (and restarts with postgres).
+	storedRouting, hasStoredRouting, err := LoadParserRouting(ctx, e.kv)
+	if err != nil {
+		e.Close()
+		return nil, err
+	}
+	if hasStoredRouting {
+		if err := e.registry.SetRoutingConfig(storedRouting); err != nil {
+			e.Close()
+			return nil, fmt.Errorf("rag: load stored parser routing: %w", err)
+		}
+	} else if err := SaveParserRouting(ctx, e.kv, e.defaultRouting); err != nil {
+		e.Close()
+		return nil, err
 	}
 
 	chunker := &chunking.Chunker{
@@ -436,6 +492,14 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	if strings.TrimSpace(content) == "" {
 		return nil, errors.New("rag: content is required")
 	}
+	projectID, err := e.requireProject(ctx, opts.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(projectID)
+	if err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	proc, chunkOpts, err := e.ResolveIngestOptions(opts)
 	if err != nil {
@@ -449,8 +513,8 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	if name == "" {
 		name = "pasted-text.txt"
 	}
-	slog.Info("text ingest start", "name", name, "chars", len(content), "process_options", proc, "doc_id", docID)
-	res, err := e.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
+	slog.Info("text ingest start", "project_id", projectID, "name", name, "chars", len(content), "process_options", proc, "doc_id", docID)
+	res, err := rt.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
 		DocID:          docID,
 		FilePath:       name,
 		ParseFormat:    chunking.ParseFormatRaw,
@@ -460,12 +524,12 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 		ChunkOptions:   chunkOpts,
 	})
 	if err != nil {
-		slog.Warn("text ingest failed", "name", name, "doc_id", docID, "error", err)
+		slog.Warn("text ingest failed", "project_id", projectID, "name", name, "doc_id", docID, "error", err)
 		return nil, err
 	}
-	e.retriever.Invalidate()
-	out := ingestResultFrom(docID, name, res, chunking.ParseFormatRaw, "", "", time.Since(start))
-	slog.Info("text ingest complete", "name", name, "doc_id", docID, "chunks", out.Chunks, "tokens", out.Tokens, "duration_ms", out.DurationMS)
+	rt.retriever.Invalidate()
+	out := ingestResultFrom(docID, name, projectID, res, chunking.ParseFormatRaw, "", "", time.Since(start))
+	slog.Info("text ingest complete", "project_id", projectID, "name", name, "doc_id", docID, "chunks", out.Chunks, "tokens", out.Tokens, "duration_ms", out.DurationMS)
 	return out, nil
 }
 
@@ -474,13 +538,83 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 // per entry. displayName is used for routing hints and as the stored file path.
 func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, opts IngestOptions) (*IngestBatchResult, error) {
 	start := time.Now()
-	proc, chunkOpts, err := e.ResolveIngestOptions(opts)
-	if err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(displayName) == "" {
 		displayName = filepath.Base(srcPath)
 	}
+	// Validate chunk options up front so a bad request fails before parsing
+	// writes sidecars.
+	if _, _, err := e.ResolveIngestOptions(opts); err != nil {
+		return nil, err
+	}
+	parsed, parseErr := e.ParseFile(ctx, srcPath, displayName, opts)
+	if parsed == nil || len(parsed.Documents) == 0 {
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return nil, errors.New("rag: parser produced no result")
+	}
+	chunked, chunkErr := e.ChunkParsedDocuments(ctx, parsed.Documents, opts)
+	if chunked == nil {
+		chunked = &IngestBatchResult{}
+	}
+	batch := &IngestBatchResult{
+		Results: chunked.Results,
+		Errors:  append(append([]IngestIssue(nil), parsed.Errors...), chunked.Errors...),
+		Skipped: append(append([]IngestIssue(nil), parsed.Skipped...), chunked.Skipped...),
+	}
+	if len(batch.Results) > 0 {
+		slog.Info("ingest complete",
+			"file", displayName,
+			"documents", len(batch.Results),
+			"errors", len(batch.Errors),
+			"skipped", len(batch.Skipped),
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+		return batch, nil
+	}
+	if len(batch.Errors) > 0 || len(batch.Skipped) > 0 {
+		err := ingestBatchError(displayName, batch.Errors, batch.Skipped)
+		slog.Error("ingest failed", "file", displayName, "errors", len(batch.Errors), "skipped", len(batch.Skipped), "error", err)
+		return nil, err
+	}
+	if chunkErr != nil {
+		return nil, chunkErr
+	}
+	return nil, errors.New("rag: parser produced no result")
+}
+
+func ingestBatchError(displayName string, issues, skipped []IngestIssue) error {
+	if len(issues) > 0 {
+		first := issues[0]
+		msg := fmt.Sprintf("rag: %s: %s", first.File, first.Message)
+		if len(issues) > 1 {
+			msg += fmt.Sprintf(" (+%d more failed entries)", len(issues)-1)
+		}
+		return errors.New(msg)
+	}
+	if len(skipped) > 0 {
+		return fmt.Errorf("rag: no new documents ingested from %s (duplicate content)", displayName)
+	}
+	return errors.New("rag: parser produced no result")
+}
+
+// ParseFile runs only the parsing stage: it routes each file/archive entry to
+// a parser and writes LightRAG sidecars (blocks + metadata) to disk. The
+// returned ParsedDocuments can later be passed to ChunkParsedDocuments.
+func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opts IngestOptions) (*ParseBatchResult, error) {
+	start := time.Now()
+	if strings.TrimSpace(displayName) == "" {
+		displayName = filepath.Base(srcPath)
+	}
+	projectID, err := e.requireProject(ctx, opts.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	routingCfg, err := e.routingForProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	opts.ProjectID = projectID
 
 	srcAbs, err := filepath.Abs(srcPath)
 	if err != nil {
@@ -494,11 +628,10 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 	if st, statErr := os.Stat(srcPath); statErr == nil {
 		sizeBytes = st.Size()
 	}
-	slog.Info("ingest start",
+	slog.Info("parse start",
+		"project_id", projectID,
 		"file", displayName,
 		"bytes", sizeBytes,
-		"process_options", proc,
-		"chunk_options", chunkOpts,
 		"doc_id", strings.TrimSpace(opts.DocID),
 	)
 	baseDocID := strings.TrimSpace(opts.DocID)
@@ -525,10 +658,12 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 
 	orch, err := ingest.New(ingest.Options{
 		Registry:        e.registry,
-		OutputDir:       e.outputDir,
+		OutputDir:       projectOutputDir(e.outputDir, projectID),
 		Overwrite:       true,
 		Workers:         1,
 		DocID:           docIDFor,
+		ProjectID:       projectID,
+		Routing:         &routingCfg,
 		LegacyConverter: e.legacyConv,
 		OnStart: func(file string) {
 			label := uploadLabel(file, srcPath, srcAbs, displayName)
@@ -536,6 +671,7 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 		},
 		OnResult: func(r ingest.Result) {
 			label := uploadLabel(r.File, srcPath, srcAbs, displayName)
+			errMsg := uploadErrorMessage(r.Err, srcPath, srcAbs, displayName)
 			attrs := []any{
 				"file", label,
 				"parser", r.Parser,
@@ -543,16 +679,22 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 			}
 			switch {
 			case r.Err != nil:
-				slog.Warn("ingest entry parse failed", append(attrs, "error", r.Err.Error())...)
-				emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: r.Err.Error()})
+				slog.Warn("parse entry failed", append(attrs, "error", errMsg)...)
+				emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: errMsg})
 			case r.DuplicateOf != "":
 				dup := uploadLabel(r.DuplicateOf, srcPath, srcAbs, displayName)
 				msg := "duplicate content of " + dup
-				slog.Info("ingest entry skipped", append(attrs, "reason", msg)...)
+				slog.Info("parse entry skipped", append(attrs, "reason", msg)...)
 				emit(IngestEntry{File: label, Status: IngestEntrySkipped, Message: msg})
 			default:
-				slog.Info("ingest entry parsed", append(attrs, "blocks", r.Blocks, "chars", r.CharCount)...)
-				emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: r.Parser})
+				slog.Info("parse entry parsed", append(attrs, "blocks", r.Blocks, "chars", r.CharCount)...)
+				emit(IngestEntry{
+					File:    label,
+					Status:  IngestEntryParsed,
+					Parser:  r.Parser,
+					DocID:   r.DocID,
+					Message: "parsed; ready to chunk",
+				})
 			}
 		},
 	})
@@ -561,15 +703,16 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 	}
 	results, err := orch.Run(ctx, []string{srcPath})
 	if err != nil {
-		slog.Error("ingest orchestration failed", "file", displayName, "error", err)
+		slog.Error("parse orchestration failed", "file", displayName, "error", err)
 		return nil, err
 	}
 
-	batch := &IngestBatchResult{}
+	batch := &ParseBatchResult{}
 	for _, r := range results {
 		label := uploadLabel(r.File, srcPath, srcAbs, displayName)
 		if r.Err != nil {
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: r.Err.Error()})
+			msg := uploadErrorMessage(r.Err, srcPath, srcAbs, displayName)
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
 			continue
 		}
 		if r.DuplicateOf != "" {
@@ -578,7 +721,7 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 			continue
 		}
 		if r.SidecarPath == "" {
-			slog.Warn("ingest entry missing sidecar", "file", label, "parser", r.Parser)
+			slog.Warn("parse entry missing sidecar", "file", label, "parser", r.Parser)
 			msg := "parser produced no sidecar"
 			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
 			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
@@ -586,61 +729,158 @@ func (e *Engine) IngestFile(ctx context.Context, srcPath, displayName string, op
 		}
 		docID := r.DocID
 		if docID == "" {
-			slog.Warn("ingest entry missing doc id", "file", label, "parser", r.Parser)
+			slog.Warn("parse entry missing doc id", "file", label, "parser", r.Parser)
 			msg := "parser produced no document id"
 			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
 			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
 			continue
 		}
 		blocksPath := filepath.Join(r.SidecarPath, "blocks.jsonl")
-		slog.Debug("ingest entry indexing", "file", label, "doc_id", docID, "blocks_path", blocksPath, "parser", r.Parser)
-		emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: r.Parser, DocID: docID})
-		res, perr := e.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
+		batch.Documents = append(batch.Documents, ParsedDocument{
+			ProjectID:  projectID,
+			File:       label,
+			DocID:      docID,
+			Parser:     r.Parser,
+			BlocksPath: blocksPath,
+		})
+	}
+	slog.Info("parse complete",
+		"file", displayName,
+		"documents", len(batch.Documents),
+		"errors", len(batch.Errors),
+		"skipped", len(batch.Skipped),
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
+	if len(batch.Documents) > 0 {
+		return batch, nil
+	}
+	err = ingestBatchError(displayName, batch.Errors, batch.Skipped)
+	if len(batch.Errors) > 0 {
+		slog.Error("parse failed", "file", displayName, "errors", len(batch.Errors), "error", err)
+	} else if len(batch.Skipped) > 0 {
+		slog.Warn("parse skipped all entries", "file", displayName, "skipped", len(batch.Skipped))
+	} else {
+		slog.Error("parse failed", "file", displayName, "error", err)
+	}
+	return batch, err
+}
+
+// ChunkParsedDocuments runs chunking, embedding and indexing over documents
+// produced by ParseFile. It does not parse source files again.
+func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument, opts IngestOptions) (*IngestBatchResult, error) {
+	start := time.Now()
+	rawProject := opts.ProjectID
+	if strings.TrimSpace(rawProject) == "" && len(docs) > 0 {
+		rawProject = docs[0].ProjectID
+	}
+	projectID, err := e.requireProject(ctx, rawProject)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(projectID)
+	if err != nil {
+		return nil, err
+	}
+	proc, chunkOpts, err := e.ResolveIngestOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	emit := func(entry IngestEntry) {
+		if opts.OnEntry != nil {
+			opts.OnEntry(entry)
+		}
+	}
+	batch := &IngestBatchResult{}
+	if len(docs) == 0 {
+		return batch, errors.New("rag: no parsed documents to chunk")
+	}
+	for _, doc := range docs {
+		label := doc.File
+		docID := doc.DocID
+		parser := doc.Parser
+		blocksPath := doc.BlocksPath
+		if strings.TrimSpace(docID) == "" || strings.TrimSpace(blocksPath) == "" {
+			slog.Warn("chunk entry missing sidecar", "file", label, "doc_id", docID)
+			msg := "parsed document is missing sidecar content"
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: msg})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			continue
+		}
+		slog.Debug("chunk entry start", "file", label, "doc_id", docID, "blocks_path", blocksPath, "parser", parser)
+		emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: parser, DocID: docID})
+		docStart := time.Now()
+		res, perr := processDocumentSafely(ctx, rt.pipeline, chunking.DocumentInput{
 			DocID:          docID,
 			FilePath:       label,
 			SourcePath:     label,
 			ParseFormat:    chunking.ParseFormatLightRAG,
 			BlocksPath:     blocksPath,
-			ParseEngine:    r.Parser,
+			ParseEngine:    parser,
 			ProcessOptions: proc,
 			ChunkOptions:   chunkOpts,
-		})
+		}, label)
 		if perr != nil {
-			slog.Warn("ingest entry chunk/embed failed", "file", label, "doc_id", docID, "parser", r.Parser, "error", perr)
-			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, DocID: docID, Error: perr.Error()})
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: perr.Error()})
+			errMsg := strings.ReplaceAll(perr.Error(), blocksPath, label)
+			slog.Warn("chunk entry failed", "file", label, "doc_id", docID, "parser", parser, "error", errMsg)
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: errMsg})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: errMsg})
 			continue
 		}
-		item := ingestResultFrom(docID, label, res, chunking.ParseFormatLightRAG, r.Parser, blocksPath, time.Since(start))
-		slog.Info("ingest entry indexed", "file", label, "doc_id", docID, "chunks", item.Chunks, "tokens", item.Tokens, "parser", r.Parser)
-		emit(IngestEntry{File: label, Status: IngestEntryPassed, Parser: r.Parser, DocID: docID, Chunks: item.Chunks, Tokens: item.Tokens})
+		item := ingestResultFrom(docID, label, projectID, res, chunking.ParseFormatLightRAG, parser, blocksPath, time.Since(docStart))
+		slog.Info("chunk entry indexed", "file", label, "doc_id", docID, "chunks", item.Chunks, "tokens", item.Tokens, "parser", parser)
+		emit(IngestEntry{File: label, Status: IngestEntryPassed, Parser: parser, DocID: docID, Chunks: item.Chunks, Tokens: item.Tokens})
 		batch.Results = append(batch.Results, *item)
 	}
-
 	if len(batch.Results) > 0 {
-		e.retriever.Invalidate()
-		slog.Info("ingest complete",
-			"file", displayName,
+		rt.retriever.Invalidate()
+		slog.Info("chunk complete",
 			"documents", len(batch.Results),
 			"errors", len(batch.Errors),
-			"skipped", len(batch.Skipped),
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
 		return batch, nil
 	}
 	if len(batch.Errors) > 0 {
-		err := fmt.Errorf("rag: parse %s: %s", displayName, batch.Errors[0].Message)
-		slog.Error("ingest failed", "file", displayName, "errors", len(batch.Errors), "error", err)
-		return nil, err
+		err := ingestBatchError("", batch.Errors, nil)
+		slog.Error("chunk failed", "errors", len(batch.Errors), "error", err)
+		return batch, err
 	}
-	if len(batch.Skipped) > 0 {
-		err := fmt.Errorf("rag: no new documents ingested from %s (duplicate content)", displayName)
-		slog.Warn("ingest skipped all entries", "file", displayName, "skipped", len(batch.Skipped))
-		return nil, err
+	return batch, errors.New("rag: chunking produced no result")
+}
+
+// processDocumentSafely isolates panics from one document so a single bad
+// archive entry is reported as failed instead of crashing the whole upload or
+// server process.
+func processDocumentSafely(ctx context.Context, pipeline *chunking.Pipeline, in chunking.DocumentInput, label string) (res *chunking.ProcessResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("chunking panic",
+				"file", label,
+				"doc_id", in.DocID,
+				"panic", fmt.Sprint(r),
+				"stack", string(debug.Stack()),
+			)
+			res = nil
+			err = fmt.Errorf("internal panic while chunking %s: %v", label, r)
+		}
+	}()
+	return pipeline.ProcessDocument(ctx, in)
+}
+
+// uploadErrorMessage replaces temporary upload/extraction paths in error text
+// with the original upload name so failures identify the user's file.
+func uploadErrorMessage(err error, srcPath, srcAbs, displayName string) string {
+	if err == nil {
+		return ""
 	}
-	err = errors.New("rag: parser produced no result")
-	slog.Error("ingest failed", "file", displayName, "error", err)
-	return nil, err
+	msg := err.Error()
+	if srcAbs != "" {
+		msg = strings.ReplaceAll(msg, srcAbs, displayName)
+	}
+	if srcPath != "" {
+		msg = strings.ReplaceAll(msg, srcPath, displayName)
+	}
+	return msg
 }
 
 // uploadLabel rewrites temp-path provenance (e.g. /tmp/upload-123/bundle.zip!a.txt)
@@ -682,7 +922,7 @@ func (e *Engine) IngestUpload(ctx context.Context, r io.Reader, filename string,
 	return e.IngestFile(ctx, tmpPath, displayName, opts)
 }
 
-func ingestResultFrom(docID, filePath string, res *chunking.ProcessResult, parseFormat, parseEngine, blocksPath string, dur time.Duration) *IngestResult {
+func ingestResultFrom(docID, filePath, projectID string, res *chunking.ProcessResult, parseFormat, parseEngine, blocksPath string, dur time.Duration) *IngestResult {
 	tokens := 0
 	for _, ch := range res.Chunks {
 		tokens += ch.Tokens
@@ -692,6 +932,7 @@ func ingestResultFrom(docID, filePath string, res *chunking.ProcessResult, parse
 		sidecarPath = filepath.Dir(blocksPath)
 	}
 	return &IngestResult{
+		ProjectID:   projectID,
 		DocID:       docID,
 		FilePath:    filePath,
 		Status:      res.Status.Status,
@@ -709,13 +950,29 @@ func ingestResultFrom(docID, filePath string, res *chunking.ProcessResult, parse
 
 // Retrieve runs a retrieval query.
 func (e *Engine) Retrieve(ctx context.Context, query string, opts retrieval.Options) (*retrieval.Result, error) {
-	return e.retriever.Search(ctx, query, opts)
+	projectID, err := e.requireProject(ctx, opts.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return rt.retriever.Search(ctx, query, opts)
 }
 
 // Answer retrieves context for query and asks the configured LLM to answer.
 // It returns the retrieval result even when answer generation fails.
 func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Options) (*retrieval.Result, *llm.Answer, error) {
-	res, err := e.retriever.Search(ctx, query, opts)
+	projectID, err := e.requireProject(ctx, opts.ProjectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := e.runtimeFor(projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := rt.retriever.Search(ctx, query, opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -733,8 +990,16 @@ func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Option
 }
 
 // Documents lists all stored documents, newest first.
-func (e *Engine) Documents(ctx context.Context) ([]DocumentSummary, error) {
-	items, err := e.kv.List(ctx, chunking.NSDocStatus, "")
+func (e *Engine) Documents(ctx context.Context, projectID ...string) ([]DocumentSummary, error) {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	items, err := rt.kv.List(ctx, chunking.NSDocStatus, "")
 	if err != nil {
 		return nil, err
 	}
@@ -744,7 +1009,7 @@ func (e *Engine) Documents(ctx context.Context) ([]DocumentSummary, error) {
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			continue
 		}
-		out = append(out, summarize(key, rec))
+		out = append(out, summarize(key, rec, id))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].ProcessStartTime != out[j].ProcessStartTime {
@@ -755,12 +1020,13 @@ func (e *Engine) Documents(ctx context.Context) ([]DocumentSummary, error) {
 	return out, nil
 }
 
-func summarize(key string, rec chunking.DocStatusRecord) DocumentSummary {
+func summarize(key string, rec chunking.DocStatusRecord, projectID string) DocumentSummary {
 	id := rec.TrackID
 	if id == "" {
 		id = key
 	}
 	s := DocumentSummary{
+		ProjectID:      projectID,
 		DocID:          id,
 		FilePath:       rec.FilePath,
 		Status:         rec.Status,
@@ -785,8 +1051,16 @@ func summarize(key string, rec chunking.DocStatusRecord) DocumentSummary {
 }
 
 // GetDocument returns a document summary and its ordered chunks.
-func (e *Engine) GetDocument(ctx context.Context, docID string) (*DocumentDetail, error) {
-	raw, ok, err := e.kv.Get(ctx, chunking.NSDocStatus, docID)
+func (e *Engine) GetDocument(ctx context.Context, docID string, projectID ...string) (*DocumentDetail, error) {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok, err := rt.kv.Get(ctx, chunking.NSDocStatus, docID)
 	if err != nil {
 		return nil, err
 	}
@@ -797,16 +1071,24 @@ func (e *Engine) GetDocument(ctx context.Context, docID string) (*DocumentDetail
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return nil, fmt.Errorf("rag: decode doc_status %q: %w", docID, err)
 	}
-	chunks, err := e.chunksForDoc(ctx, docID, rec.ChunksList)
+	chunks, err := e.chunksForDoc(ctx, rt, docID, rec.ChunksList)
 	if err != nil {
 		return nil, err
 	}
-	return &DocumentDetail{DocumentSummary: summarize(docID, rec), Chunks: chunks}, nil
+	return &DocumentDetail{DocumentSummary: summarize(docID, rec, id), Chunks: chunks}, nil
 }
 
 // Chunks returns the ordered chunks of a document.
-func (e *Engine) Chunks(ctx context.Context, docID string) ([]chunking.Chunk, error) {
-	raw, ok, err := e.kv.Get(ctx, chunking.NSDocStatus, docID)
+func (e *Engine) Chunks(ctx context.Context, docID string, projectID ...string) ([]chunking.Chunk, error) {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok, err := rt.kv.Get(ctx, chunking.NSDocStatus, docID)
 	if err != nil {
 		return nil, err
 	}
@@ -817,19 +1099,19 @@ func (e *Engine) Chunks(ctx context.Context, docID string) ([]chunking.Chunk, er
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return nil, fmt.Errorf("rag: decode doc_status %q: %w", docID, err)
 	}
-	return e.chunksForDoc(ctx, docID, rec.ChunksList)
+	return e.chunksForDoc(ctx, rt, docID, rec.ChunksList)
 }
 
-func (e *Engine) chunksForDoc(ctx context.Context, docID string, keys []string) ([]chunking.Chunk, error) {
+func (e *Engine) chunksForDoc(ctx context.Context, rt *projectRuntime, docID string, keys []string) ([]chunking.Chunk, error) {
 	items := map[string][]byte{}
 	if len(keys) > 0 {
-		got, err := e.kv.GetMany(ctx, chunking.NSTextChunks, keys)
+		got, err := rt.kv.GetMany(ctx, chunking.NSTextChunks, keys)
 		if err != nil {
 			return nil, err
 		}
 		items = got
 	}
-	all, err := e.kv.List(ctx, chunking.NSTextChunks, "")
+	all, err := rt.kv.List(ctx, chunking.NSTextChunks, "")
 	if err != nil {
 		return nil, err
 	}
@@ -867,8 +1149,16 @@ func (e *Engine) chunksForDoc(ctx context.Context, docID string, keys []string) 
 }
 
 // DeleteDocument removes a document, its chunks and its vectors.
-func (e *Engine) DeleteDocument(ctx context.Context, docID string) error {
-	raw, statusOK, err := e.kv.Get(ctx, chunking.NSDocStatus, docID)
+func (e *Engine) DeleteDocument(ctx context.Context, docID string, projectID ...string) error {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	rt, err := e.runtimeFor(id)
+	if err != nil {
+		return err
+	}
+	raw, statusOK, err := rt.kv.Get(ctx, chunking.NSDocStatus, docID)
 	if err != nil {
 		return err
 	}
@@ -880,7 +1170,7 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string) error {
 	for _, k := range rec.ChunksList {
 		keySet[k] = struct{}{}
 	}
-	all, err := e.kv.List(ctx, chunking.NSTextChunks, "")
+	all, err := rt.kv.List(ctx, chunking.NSTextChunks, "")
 	if err != nil {
 		return err
 	}
@@ -895,33 +1185,42 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string) error {
 		keys = append(keys, k)
 	}
 	if len(keys) > 0 {
-		if err := e.kv.Delete(ctx, chunking.NSTextChunks, keys); err != nil {
+		if err := rt.kv.Delete(ctx, chunking.NSTextChunks, keys); err != nil {
 			return err
 		}
-		if err := e.vector.Delete(ctx, chunking.NSChunksVDB, keys); err != nil {
+		if err := rt.vector.Delete(ctx, chunking.NSChunksVDB, keys); err != nil {
 			return err
 		}
 	}
-	if err := e.kv.Delete(ctx, chunking.NSFullDocs, []string{docID}); err != nil {
+	if err := rt.kv.Delete(ctx, chunking.NSFullDocs, []string{docID}); err != nil {
 		return err
 	}
-	if err := e.kv.Delete(ctx, chunking.NSDocStatus, []string{docID}); err != nil {
+	if err := rt.kv.Delete(ctx, chunking.NSDocStatus, []string{docID}); err != nil {
 		return err
 	}
 	if !statusOK && len(keys) == 0 {
 		return ErrNotFound
 	}
-	e.retriever.Invalidate()
+	rt.retriever.Invalidate()
 	return nil
 }
 
 // Stats aggregates document and chunk counts.
-func (e *Engine) Stats(ctx context.Context) (*Stats, error) {
-	docs, err := e.Documents(ctx)
+func (e *Engine) Stats(ctx context.Context, projectID ...string) (*Stats, error) {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := e.runtimeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := e.Documents(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	st := &Stats{
+		ProjectID:          id,
 		Documents:          len(docs),
 		Storage:            e.cfg.Storage.Backend,
 		EmbeddingProvider:  e.cfg.Embedding.Provider,
@@ -938,7 +1237,7 @@ func (e *Engine) Stats(ctx context.Context) (*Stats, error) {
 			st.Failed++
 		}
 	}
-	all, err := e.kv.List(ctx, chunking.NSTextChunks, "")
+	all, err := rt.kv.List(ctx, chunking.NSTextChunks, "")
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"goretrieve/internal/app"
+	"goretrieve/internal/document"
 	"goretrieve/internal/parser"
 )
 
@@ -103,9 +104,11 @@ func TestZipArchiveExpansionAndDedupe(t *testing.T) {
 		t.Fatalf("failed: %+v", results)
 	}
 	var summary, duplicateOf string
+	var summaryMeta document.Metadata
 	for _, r := range results {
 		if strings.HasSuffix(r.File, "summary.txt") && strings.Contains(r.File, "bundle.zip!") {
 			summary = r.Output
+			summaryMeta = readMeta(t, r.MetadataPath)
 		}
 		if r.DuplicateOf != "" {
 			duplicateOf = r.DuplicateOf
@@ -116,6 +119,10 @@ func TestZipArchiveExpansionAndDedupe(t *testing.T) {
 	}
 	if duplicateOf == "" {
 		t.Errorf("expected duplicate content to be skipped: %+v", results)
+	}
+	if archive, _ := summaryMeta.Extra["archive"].(string); filepath.Base(archive) != "bundle.zip" ||
+		summaryMeta.Extra["archive_path"] != "2025/summary.txt" {
+		t.Errorf("archive metadata = %+v, want bundle.zip and 2025/summary.txt", summaryMeta.Extra)
 	}
 }
 

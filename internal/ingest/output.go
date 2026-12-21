@@ -27,27 +27,32 @@ func ensureDir(dir string) error {
 	return os.MkdirAll(dir, 0o755)
 }
 
-// docWriter streams blocks into a temporary JSONL file and metadata into a
-// temporary JSON file. It also builds a LightRAG-style sidecar directory:
+// docWriter streams blocks and sidecars into one staging directory per
+// document and commits it atomically as <output>/<doc_id>/:
 //
-//	<doc_id>.parsed/blocks.jsonl       meta line + reconstructable content blocks
-//	<doc_id>.parsed/meta.json          document metadata
-//	<doc_id>.parsed/tables.json        table objects, when present
-//	<doc_id>.parsed/drawings.json      image objects, when present
-//	<doc_id>.parsed/equations.json     equations, when present
-//	<doc_id>.parsed/docling.json       raw structured parser document, when emitted
-//	<doc_id>.parsed/document.md        markdown rendering, when emitted
-//	<doc_id>.parsed/assets/...         extracted image bytes, when emitted
+//	<doc_id>/content.jsonl           streamed content blocks
+//	<doc_id>/meta.json               document metadata
+//	<doc_id>/parsed/blocks.jsonl     meta line + reconstructable blocks
+//	<doc_id>/parsed/meta.json        sidecar document metadata
+//	<doc_id>/parsed/tables.json      table objects, when present
+//	<doc_id>/parsed/drawings.json    image objects, when present
+//	<doc_id>/parsed/equations.json   equations, when present
+//	<doc_id>/parsed/docling.json     raw structured parser document, when emitted
+//	<doc_id>/parsed/document.md      markdown rendering, when emitted
+//	<doc_id>/parsed/assets/...       extracted image bytes, when emitted
 //
-// Everything is written to temp paths and renamed only after parsing succeeds.
+// Everything is written to a hidden staging directory and renamed only after
+// parsing succeeds, so failed documents leave no partial files behind.
 type docWriter struct {
 	ctx       context.Context
 	overwrite bool
 
+	docDir     string
 	blockPath  string
 	metaPath   string
 	sidecarDir string
 
+	stageDir   string
 	blockTmp   string
 	metaTmp    string
 	sidecarTmp string
@@ -61,54 +66,57 @@ type docWriter struct {
 	drawings  *jsonContainer
 	equations *jsonContainer
 
-	count        int
-	blockMoved   bool
-	metaMoved    bool
-	sidecarMoved bool
-	done         bool
+	count int
+	done  bool
 }
 
 func newDocWriter(ctx context.Context, dir, docID string, overwrite bool) (*docWriter, error) {
+	docDir := filepath.Join(dir, docID)
 	w := &docWriter{
 		ctx:        ctx,
 		overwrite:  overwrite,
-		blockPath:  filepath.Join(dir, docID+".jsonl"),
-		metaPath:   filepath.Join(dir, docID+".meta.json"),
-		sidecarDir: filepath.Join(dir, docID+".parsed"),
+		docDir:     docDir,
+		blockPath:  filepath.Join(docDir, "content.jsonl"),
+		metaPath:   filepath.Join(docDir, "meta.json"),
+		sidecarDir: filepath.Join(docDir, "parsed"),
 	}
 	if !overwrite {
-		for _, p := range []string{w.blockPath, w.metaPath, w.sidecarDir} {
-			if _, err := os.Stat(p); err == nil {
-				return nil, &OutputExistsError{Path: p}
-			} else if !os.IsNotExist(err) {
-				return nil, err
-			}
+		if _, err := os.Stat(docDir); err == nil {
+			return nil, &OutputExistsError{Path: docDir}
+		} else if !os.IsNotExist(err) {
+			return nil, err
 		}
 	}
 
-	bf, err := os.CreateTemp(dir, "."+docID+".*.jsonl.tmp")
+	stageDir, err := os.MkdirTemp(dir, "."+docID+".*")
 	if err != nil {
 		return nil, err
 	}
-	w.blockTmp = bf.Name()
+	w.stageDir = stageDir
+	_ = os.Chmod(stageDir, 0o755)
+	w.blockTmp = filepath.Join(stageDir, "content.jsonl")
+	w.metaTmp = filepath.Join(stageDir, "meta.json")
+	w.sidecarTmp = filepath.Join(stageDir, "parsed")
+	if err := os.MkdirAll(w.sidecarTmp, 0o755); err != nil {
+		w.abort()
+		return nil, err
+	}
+
+	bf, err := os.Create(w.blockTmp)
+	if err != nil {
+		w.abort()
+		return nil, err
+	}
 	w.blockFile = bf
 	_ = bf.Chmod(0o644)
 
-	mf, err := os.CreateTemp(dir, "."+docID+".*.meta.json.tmp")
+	mf, err := os.Create(w.metaTmp)
 	if err != nil {
 		w.abort()
 		return nil, err
 	}
-	w.metaTmp = mf.Name()
 	w.metaFile = mf
 	_ = mf.Chmod(0o644)
-
-	w.sidecarTmp, err = os.MkdirTemp(dir, "."+docID+".parsed.*")
-	if err != nil {
-		w.abort()
-		return nil, err
-	}
-	_ = os.Chmod(w.sidecarTmp, 0o755)
 
 	w.tables = &jsonContainer{path: filepath.Join(w.sidecarTmp, "tables.json"), key: "tables"}
 	w.drawings = &jsonContainer{path: filepath.Join(w.sidecarTmp, "drawings.json"), key: "drawings"}
@@ -256,21 +264,12 @@ func (w *docWriter) commit(meta *document.Metadata) error {
 	}
 
 	if w.overwrite {
-		_ = os.RemoveAll(w.sidecarDir)
+		_ = os.RemoveAll(w.docDir)
 	}
-	if err := os.Rename(w.sidecarTmp, w.sidecarDir); err != nil {
+	if err := os.Rename(w.stageDir, w.docDir); err != nil {
 		return err
 	}
-	w.sidecarMoved = true
-
-	if err := moveFile(w.blockTmp, w.blockPath); err != nil {
-		return err
-	}
-	w.blockMoved = true
-	if err := moveFile(w.metaTmp, w.metaPath); err != nil {
-		return err
-	}
-	w.metaMoved = true
+	w.stageDir = ""
 	w.done = true
 	return nil
 }
@@ -341,23 +340,9 @@ func (w *docWriter) abort() {
 			c.abort()
 		}
 	}
-	if w.blockTmp != "" {
-		os.Remove(w.blockTmp)
-	}
-	if w.metaTmp != "" {
-		os.Remove(w.metaTmp)
-	}
-	if w.sidecarTmp != "" {
-		os.RemoveAll(w.sidecarTmp)
-	}
-	if w.blockMoved {
-		os.Remove(w.blockPath)
-	}
-	if w.metaMoved {
-		os.Remove(w.metaPath)
-	}
-	if w.sidecarMoved {
-		os.RemoveAll(w.sidecarDir)
+	if w.stageDir != "" {
+		os.RemoveAll(w.stageDir)
+		w.stageDir = ""
 	}
 }
 
@@ -601,17 +586,6 @@ func cloneStrings(in []string) []string {
 		return nil
 	}
 	return append([]string(nil), in...)
-}
-
-func moveFile(src, dst string) error {
-	if err := os.Rename(src, dst); err == nil {
-		return nil
-	}
-	// Windows cannot rename over an existing file.
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return os.Rename(src, dst)
 }
 
 var _ interface {

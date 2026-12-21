@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"goretrieve/internal/parser"
 	"goretrieve/internal/rag"
 	"goretrieve/internal/retrieval"
 )
@@ -38,18 +39,115 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusOK, engine.Info())
 		})
 		api.GET("/stats", func(c *gin.Context) {
-			st, err := engine.Stats(c.Request.Context())
+			st, err := engine.Stats(c.Request.Context(), requestProjectID(c))
 			if err != nil {
-				fail(c, http.StatusInternalServerError, err)
+				failLookup(c, err)
 				return
 			}
 			c.JSON(http.StatusOK, st)
 		})
 
-		api.GET("/documents", func(c *gin.Context) {
-			docs, err := engine.Documents(c.Request.Context())
+		api.GET("/parser/routing", func(c *gin.Context) {
+			rc, engines, err := engine.ParserRouting(c.Request.Context(), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"config": rc, "engines": engines})
+		})
+		api.PUT("/parser/routing", func(c *gin.Context) {
+			var rc parser.RoutingConfig
+			if err := c.ShouldBindJSON(&rc); err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			projectID := requestProjectID(c)
+			updated, err := engine.UpdateParserRouting(c.Request.Context(), rc, projectID)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			_, engines, err := engine.ParserRouting(c.Request.Context(), projectID)
 			if err != nil {
 				fail(c, http.StatusInternalServerError, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"config": updated, "engines": engines})
+		})
+		api.DELETE("/parser/routing", func(c *gin.Context) {
+			projectID := requestProjectID(c)
+			rc, err := engine.ResetParserRouting(c.Request.Context(), projectID)
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			_, engines, err := engine.ParserRouting(c.Request.Context(), projectID)
+			if err != nil {
+				fail(c, http.StatusInternalServerError, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"config": rc, "engines": engines})
+		})
+
+		api.GET("/projects", func(c *gin.Context) {
+			projects, err := engine.ListProjects(c.Request.Context())
+			if err != nil {
+				fail(c, http.StatusInternalServerError, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"projects":           projects,
+				"count":              len(projects),
+				"default_project_id": rag.DefaultProjectID,
+			})
+		})
+		api.POST("/projects", func(c *gin.Context) {
+			var input rag.CreateProjectInput
+			if err := c.ShouldBindJSON(&input); err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			p, err := engine.CreateProject(c.Request.Context(), input)
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusCreated, p)
+		})
+		api.GET("/projects/:id", func(c *gin.Context) {
+			p, err := engine.GetProject(c.Request.Context(), c.Param("id"))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, p)
+		})
+		api.PUT("/projects/:id", func(c *gin.Context) {
+			var input rag.UpdateProjectInput
+			if err := c.ShouldBindJSON(&input); err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			p, err := engine.UpdateProject(c.Request.Context(), c.Param("id"), input)
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, p)
+		})
+		api.DELETE("/projects/:id", func(c *gin.Context) {
+			id := c.Param("id")
+			if err := engine.DeleteProject(c.Request.Context(), id); err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"deleted": rag.NormalizeProjectID(id)})
+		})
+
+		api.GET("/documents", func(c *gin.Context) {
+			docs, err := engine.Documents(c.Request.Context(), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"documents": docs, "count": len(docs)})
@@ -62,11 +160,53 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			c.JSON(http.StatusOK, snap)
 		})
+		api.POST("/uploads/:id/chunk", func(c *gin.Context) {
+			id := c.Param("id")
+			var req uploadChunkRequest
+			if c.Request.ContentLength != 0 {
+				if err := c.ShouldBindJSON(&req); err != nil {
+					fail(c, http.StatusBadRequest, err)
+					return
+				}
+			}
+			jobSnap, ok := jobs.snapshot(id)
+			if !ok {
+				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+				return
+			}
+			opts := req.toOptions()
+			opts.ProjectID = jobSnap.ProjectID
+			if _, _, err := engine.ResolveIngestOptions(opts); err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			docs, status, err := jobs.beginChunk(id)
+			if err != nil {
+				fail(c, status, err)
+				return
+			}
+			snap, ok := jobs.snapshot(id)
+			if !ok {
+				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+				return
+			}
+			startChunkJob(jobs, engine, id, docs, opts)
+			slog.Info("upload chunk accepted",
+				"job_id", id,
+				"documents", len(docs),
+				"strategy", opts.Strategy,
+				"process_options", opts.ProcessOptions,
+			)
+			c.JSON(status, snap)
+		})
 		api.POST("/documents/text", func(c *gin.Context) {
 			var req ingestRequest
 			if err := c.ShouldBindJSON(&req); err != nil {
 				fail(c, http.StatusBadRequest, err)
 				return
+			}
+			if strings.TrimSpace(req.ProjectID) == "" {
+				req.ProjectID = requestProjectID(c)
 			}
 			res, err := engine.IngestText(c.Request.Context(), req.Content, req.toOptions())
 			if err != nil {
@@ -93,7 +233,12 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				fail(c, http.StatusBadRequest, errors.New("file field is required"))
 				return
 			}
+			projectID := strings.TrimSpace(c.PostForm("project_id"))
+			if projectID == "" {
+				projectID = requestProjectID(c)
+			}
 			opts := rag.IngestOptions{
+				ProjectID:      projectID,
 				DocID:          strings.TrimSpace(c.PostForm("doc_id")),
 				ProcessOptions: strings.TrimSpace(c.PostForm("process_options")),
 				Strategy:       strings.TrimSpace(c.PostForm("strategy")),
@@ -141,7 +286,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 					return
 				}
 				snap := startUploadJob(jobs, engine, tmpPath, displayName, opts)
-				slog.Info("upload job accepted", "job_id", snap.JobID, "filename", displayName, "entries", len(snap.Entries))
+				slog.Info("upload parse job accepted", "job_id", snap.JobID, "filename", displayName, "entries", len(snap.Entries))
 				c.JSON(http.StatusAccepted, snap)
 				return
 			}
@@ -167,7 +312,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusCreated, res)
 		})
 		api.GET("/documents/:id", func(c *gin.Context) {
-			detail, err := engine.GetDocument(c.Request.Context(), c.Param("id"))
+			detail, err := engine.GetDocument(c.Request.Context(), c.Param("id"), requestProjectID(c))
 			if err != nil {
 				failLookup(c, err)
 				return
@@ -175,7 +320,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusOK, detail)
 		})
 		api.GET("/documents/:id/chunks", func(c *gin.Context) {
-			chunks, err := engine.Chunks(c.Request.Context(), c.Param("id"))
+			chunks, err := engine.Chunks(c.Request.Context(), c.Param("id"), requestProjectID(c))
 			if err != nil {
 				failLookup(c, err)
 				return
@@ -183,7 +328,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusOK, gin.H{"doc_id": c.Param("id"), "chunks": chunks, "count": len(chunks)})
 		})
 		api.DELETE("/documents/:id", func(c *gin.Context) {
-			if err := engine.DeleteDocument(c.Request.Context(), c.Param("id")); err != nil {
+			if err := engine.DeleteDocument(c.Request.Context(), c.Param("id"), requestProjectID(c)); err != nil {
 				failLookup(c, err)
 				return
 			}
@@ -237,6 +382,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 }
 
 type ingestRequest struct {
+	ProjectID      string         `json:"project_id"`
 	DocID          string         `json:"doc_id"`
 	Name           string         `json:"name"`
 	Content        string         `json:"content"`
@@ -249,6 +395,7 @@ type ingestRequest struct {
 
 func (r ingestRequest) toOptions() rag.IngestOptions {
 	return rag.IngestOptions{
+		ProjectID:      r.ProjectID,
 		DocID:          r.DocID,
 		Name:           r.Name,
 		Strategy:       r.Strategy,
@@ -259,11 +406,30 @@ func (r ingestRequest) toOptions() rag.IngestOptions {
 	}
 }
 
+type uploadChunkRequest struct {
+	Strategy       string         `json:"strategy"`
+	ProcessOptions string         `json:"process_options"`
+	ChunkTokenSize *int           `json:"chunk_token_size"`
+	ChunkOverlap   *int           `json:"chunk_overlap_token_size"`
+	ChunkOptions   map[string]any `json:"chunk_options"`
+}
+
+func (r uploadChunkRequest) toOptions() rag.IngestOptions {
+	return rag.IngestOptions{
+		Strategy:       r.Strategy,
+		ProcessOptions: r.ProcessOptions,
+		ChunkTokenSize: r.ChunkTokenSize,
+		ChunkOverlap:   r.ChunkOverlap,
+		ChunkOptions:   r.ChunkOptions,
+	}
+}
+
 type queryRequest struct {
-	Query string `json:"query"`
-	Mode  string `json:"mode"`
-	TopK  int    `json:"top_k"`
-	DocID string `json:"doc_id"`
+	ProjectID string `json:"project_id"`
+	Query     string `json:"query"`
+	Mode      string `json:"mode"`
+	TopK      int    `json:"top_k"`
+	DocID     string `json:"doc_id"`
 }
 
 func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
@@ -281,7 +447,21 @@ func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
 	default:
 		return req, retrieval.Options{}, errors.New("mode must be hybrid, keyword or vector")
 	}
-	return req, retrieval.Options{TopK: req.TopK, Mode: req.Mode, DocID: strings.TrimSpace(req.DocID)}, nil
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID == "" {
+		projectID = requestProjectID(c)
+	}
+	return req, retrieval.Options{TopK: req.TopK, Mode: req.Mode, DocID: strings.TrimSpace(req.DocID), ProjectID: projectID}, nil
+}
+
+func requestProjectID(c *gin.Context) string {
+	if v := strings.TrimSpace(c.GetHeader("X-Project-ID")); v != "" {
+		return rag.NormalizeProjectID(v)
+	}
+	if v := strings.TrimSpace(c.Query("project_id")); v != "" {
+		return rag.NormalizeProjectID(v)
+	}
+	return rag.DefaultProjectID
 }
 
 func isAsyncForm(c *gin.Context) bool {
@@ -343,24 +523,29 @@ func requestLogger() gin.HandlerFunc {
 // so failures are diagnosable from both the client and the server logs.
 func recoveryMiddleware() gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		panicErr := fmt.Errorf("panic: %v", recovered)
 		slog.Error("handler panic",
 			"method", c.Request.Method,
 			"path", c.Request.URL.Path,
 			"panic", fmt.Sprint(recovered),
 			"stack", string(debug.Stack()),
 		)
-		_ = c.Error(panicErr)
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		panicMsg := fmt.Sprintf("internal server error: %v", recovered)
+		_ = c.Error(errors.New(panicMsg))
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": panicMsg})
 	})
 }
 
 func failLookup(c *gin.Context, err error) {
-	if errors.Is(err, rag.ErrNotFound) {
+	switch {
+	case errors.Is(err, rag.ErrNotFound), errors.Is(err, rag.ErrProjectNotFound):
 		fail(c, http.StatusNotFound, err)
-		return
+	case errors.Is(err, rag.ErrProjectExists):
+		fail(c, http.StatusConflict, err)
+	case errors.Is(err, rag.ErrProjectInvalid):
+		fail(c, http.StatusBadRequest, err)
+	default:
+		fail(c, http.StatusInternalServerError, err)
 	}
-	fail(c, http.StatusInternalServerError, err)
 }
 
 func corsMiddleware(origins []string) gin.HandlerFunc {
@@ -383,8 +568,8 @@ func corsMiddleware(origins []string) gin.HandlerFunc {
 			if wildcard || ok {
 				c.Header("Access-Control-Allow-Origin", origin)
 				c.Header("Vary", "Origin")
-				c.Header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-				c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Project-ID")
 				c.Header("Access-Control-Max-Age", "600")
 			}
 		}

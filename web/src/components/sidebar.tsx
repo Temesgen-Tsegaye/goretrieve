@@ -4,12 +4,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+  IconDatabase,
   IconGrid,
   IconLayers,
   IconLibrary,
   IconSearch,
+  IconShield,
   IconUpload,
 } from "@/components/icons";
+import { useProject } from "@/components/project-provider";
 import { api } from "@/lib/api";
 
 const links = [
@@ -17,6 +20,8 @@ const links = [
   { href: "/ingest", label: "Ingest", icon: IconUpload, isActive: (p: string) => p.startsWith("/ingest") },
   { href: "/documents", label: "Library", icon: IconLibrary, isActive: (p: string) => p.startsWith("/documents") },
   { href: "/search", label: "Retrieve", icon: IconSearch, isActive: (p: string) => p.startsWith("/search") },
+  { href: "/projects", label: "Projects", icon: IconDatabase, isActive: (p: string) => p.startsWith("/projects") },
+  { href: "/settings", label: "Routing", icon: IconShield, isActive: (p: string) => p.startsWith("/settings") },
 ];
 
 function Brand() {
@@ -39,6 +44,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const [online, setOnline] = useState<boolean | null>(null);
   const [version, setVersion] = useState<string>("");
+  const { projects, activeProjectId, setActiveProject, loading: projectsLoading } = useProject();
 
   useEffect(() => {
     let cancelled = false;
@@ -67,7 +73,39 @@ export function Sidebar() {
         <div className="px-5 pb-6 pt-6">
           <Brand />
         </div>
-        <nav className="flex-1 space-y-1 px-3" aria-label="Primary">
+        <div className="border-b border-white/[0.06] px-4 pb-4">
+          <label className="label" htmlFor="sidebar-project">
+            Project <span className="font-normal normal-case tracking-normal text-zinc-500">(workspace)</span>
+          </label>
+          <div className="flex items-center gap-2">
+            <select
+              id="sidebar-project"
+              className="field py-2 text-xs"
+              value={activeProjectId}
+              disabled={projectsLoading}
+              onChange={(e) => setActiveProject(e.target.value)}
+            >
+              {projects.length === 0 ? <option value="default">default</option> : null}
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name} ({project.id})
+                </option>
+              ))}
+            </select>
+            <Link
+              href="/projects"
+              title="Manage projects"
+              aria-label="Manage projects"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-zinc-400 transition hover:border-emerald-400/30 hover:text-emerald-300"
+            >
+              +
+            </Link>
+          </div>
+          <p className="mt-2 text-[10px] leading-relaxed text-zinc-600">
+            Ingest, routing, chunks and retrieval are isolated per project.
+          </p>
+        </div>
+        <nav className="flex-1 space-y-1 px-3 pt-4" aria-label="Primary">
           <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-600">Workspace</p>
           {links.map((link) => {
             const active = link.isActive(pathname);
@@ -113,10 +151,26 @@ export function Sidebar() {
       <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-zinc-950/85 backdrop-blur-xl lg:hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <Brand />
-          <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-            <span className={`h-1.5 w-1.5 rounded-full ${online === false ? "bg-rose-400" : online ? "bg-emerald-400" : "bg-zinc-500"}`} />
-            API
-          </span>
+          <div className="flex items-center gap-3">
+            <select
+              aria-label="Active project"
+              className="max-w-[140px] rounded-lg border border-white/10 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+              value={activeProjectId}
+              disabled={projectsLoading}
+              onChange={(e) => setActiveProject(e.target.value)}
+            >
+              {projects.length === 0 ? <option value="default">default</option> : null}
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.id}
+                </option>
+              ))}
+            </select>
+            <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+              <span className={`h-1.5 w-1.5 rounded-full ${online === false ? "bg-rose-400" : online ? "bg-emerald-400" : "bg-zinc-500"}`} />
+              API
+            </span>
+          </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-2" aria-label="Primary mobile">
           {links.map((link) => {

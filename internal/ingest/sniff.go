@@ -157,7 +157,17 @@ func materializeWithExt(workspace, src, ext string) (string, error) {
 	if base == "" {
 		base = "document"
 	}
-	dst := filepath.Join(dir, base+"."+ext)
+	relBase := base
+	if rel, relErr := filepath.Rel(workspace, src); relErr == nil && rel != "." &&
+		!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		// Preserve the ZIP entry's directory path when correcting a sniffed
+		// extension, instead of flattening it into the sniff workspace root.
+		relBase = strings.TrimSuffix(rel, filepath.Ext(rel))
+	}
+	dst := filepath.Join(dir, relBase+"."+ext)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		abs = src

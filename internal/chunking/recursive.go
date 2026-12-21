@@ -34,7 +34,7 @@ func (c *Chunker) recursiveChunks(ctx context.Context, content string, opts Stra
 }
 
 func splitRecursive(tok Tokenizer, text string, size int, seps []string) []string {
-	if strings.TrimSpace(text) == "" {
+	if text == "" {
 		return nil
 	}
 	if tokenCount(tok, text) <= size {
@@ -57,9 +57,6 @@ func splitRecursive(tok Tokenizer, text string, size int, seps []string) []strin
 		piece := part
 		if i < len(parts)-1 {
 			piece += sep
-		}
-		if strings.TrimSpace(piece) == "" {
-			continue
 		}
 		if tokenCount(tok, piece) <= size {
 			out = append(out, piece)
@@ -90,10 +87,12 @@ func mergeRecursivePieces(tok Tokenizer, pieces []string, size, overlap int) []s
 	if overlap < 0 || overlap >= size {
 		overlap = 0
 	}
-	// Defensive: make sure every piece fits before merging.
+	// Defensive: make sure every piece fits before merging. Whitespace-only
+	// pieces must be preserved so the merged text still matches the source
+	// sidecar exactly; chunk boundaries trim only leading/trailing space.
 	queue := make([]string, 0, len(pieces))
 	for _, p := range pieces {
-		if strings.TrimSpace(p) == "" {
+		if p == "" {
 			continue
 		}
 		if tokenCount(tok, p) > size {
@@ -116,9 +115,6 @@ func mergeRecursivePieces(tok Tokenizer, pieces []string, size, overlap int) []s
 		curTokens = 0
 	}
 	for _, p := range queue {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
 		pt := tokenCount(tok, p)
 		if cur != "" && curTokens+pt > size {
 			raw := cur

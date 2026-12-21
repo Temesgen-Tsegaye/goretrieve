@@ -127,16 +127,17 @@ func TestResolveUnknownParser(t *testing.T) {
 
 func TestResolveFallbackEnabled(t *testing.T) {
 	cfg := Default() // docling unavailable; default is basic
+	cfg.Default = "advanced"
 	cfg.Fallback.Enabled = true
 	reg := mustRegistry(t, cfg)
 
-	// .pdf routes to docling (unavailable) -> falls back to default basic.
+	// .pdf routes to docling (unavailable) -> falls back to default advanced.
 	sel, err := reg.Resolve("report.pdf", SelectOptions{})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "basic" || sel.Reason != "default parser (fallback)" {
-		t.Fatalf("got %q (%s), want basic (default parser (fallback))", sel.Parser, sel.Reason)
+	if sel.Parser != "advanced" || sel.Reason != "default parser (fallback)" {
+		t.Fatalf("got %q (%s), want advanced (default parser (fallback))", sel.Parser, sel.Reason)
 	}
 
 	// Batch override to docling (unsupported for .txt) -> falls back to routing.
@@ -150,6 +151,26 @@ func TestResolveFallbackEnabled(t *testing.T) {
 	}
 	if sel.Parser != "advanced" || sel.Reason != "extension routing (fallback)" {
 		t.Fatalf("got %q (%s), want advanced (extension routing (fallback))", sel.Parser, sel.Reason)
+	}
+}
+
+func TestResolveFallbackReachesCompatibleLocalParser(t *testing.T) {
+	cfg := Default() // docling unavailable, default basic (text-only)
+	cfg.Fallback.Enabled = true
+	reg := mustRegistry(t, cfg)
+
+	sel, err := reg.Resolve("report.pdf", SelectOptions{})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if sel.Parser != "advanced" || sel.Reason != "compatible parser (fallback)" {
+		t.Fatalf("got %q (%s), want advanced (compatible parser (fallback))", sel.Parser, sel.Reason)
+	}
+
+	cfg.Fallback.Enabled = false
+	reg = mustRegistry(t, cfg)
+	if _, err := reg.Resolve("report.pdf", SelectOptions{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("fallback off: got %v, want ErrUnavailable", err)
 	}
 }
 
@@ -191,20 +212,16 @@ func TestResolveMatchesSpecExample(t *testing.T) {
 	}
 }
 
-func TestResolveFilenameHint(t *testing.T) {
+func TestResolveIgnoresFilenameHint(t *testing.T) {
 	reg := mustRegistry(t, doclingCfg())
+	// A bracketed engine name is just part of the filename now; .pdf follows
+	// the configured extension routing.
 	sel, err := reg.Resolve("report.[advanced].pdf", SelectOptions{})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "filename hint" {
-		t.Fatalf("got %q (%s), want advanced (filename hint)", sel.Parser, sel.Reason)
-	}
-	if got := FilenameHint("report.[advanced-P].docx"); got != "advanced" {
-		t.Errorf("FilenameHint = %q, want advanced", got)
-	}
-	if got := FilenameHint("report.pdf"); got != "" {
-		t.Errorf("FilenameHint = %q, want empty", got)
+	if sel.Parser != "docling" || sel.Reason != "extension routing" {
+		t.Fatalf("got %q (%s), want docling (extension routing)", sel.Parser, sel.Reason)
 	}
 }
 

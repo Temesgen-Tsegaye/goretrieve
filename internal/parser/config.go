@@ -168,6 +168,15 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// SetRoutingConfig replaces only the routing settings in c.
+func (c *Config) SetRoutingConfig(rc RoutingConfig) {
+	rc = normalizeRouting(rc)
+	c.Default = rc.Default
+	c.Routing = cloneRouting(rc.Routing)
+	c.Rules = append([]string(nil), rc.Rules...)
+	c.Fallback = rc.Fallback
+}
+
 // normalize lowercases keys/values and ensures routing keys carry a leading dot.
 func (c *Config) normalize() {
 	if strings.TrimSpace(c.Default) == "" {
@@ -175,22 +184,16 @@ func (c *Config) normalize() {
 	}
 	c.Default = strings.ToLower(strings.TrimSpace(c.Default))
 
-	norm := make(map[string]string, len(c.Routing))
-	for k, v := range c.Routing {
-		k = strings.ToLower(strings.TrimSpace(k))
-		if k == "" || k == "." {
-			continue
-		}
-		if !strings.HasPrefix(k, ".") {
-			k = "." + k
-		}
-		norm[k] = strings.ToLower(strings.TrimSpace(v))
-	}
-	c.Routing = norm
-
-	for i, rule := range c.Rules {
-		c.Rules[i] = strings.TrimSpace(rule)
-	}
+	rc := normalizeRouting(RoutingConfig{
+		Default:  c.Default,
+		Routing:  c.Routing,
+		Rules:    c.Rules,
+		Fallback: c.Fallback,
+	})
+	c.Default = rc.Default
+	c.Routing = rc.Routing
+	c.Rules = rc.Rules
+	c.Fallback = rc.Fallback
 
 	for i, s := range c.Docling.ExtraSuffixes {
 		c.Docling.ExtraSuffixes[i] = normalizeExt(s)

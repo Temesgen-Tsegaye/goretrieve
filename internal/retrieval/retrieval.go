@@ -85,9 +85,10 @@ func (c Config) Normalize() Config {
 
 // Options are per-query retrieval options.
 type Options struct {
-	TopK  int    `json:"top_k"`
-	Mode  string `json:"mode"`
-	DocID string `json:"doc_id,omitempty"`
+	TopK      int    `json:"top_k"`
+	Mode      string `json:"mode"`
+	DocID     string `json:"doc_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // Hit is one retrieved chunk with its component scores.

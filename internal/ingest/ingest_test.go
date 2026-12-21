@@ -100,6 +100,12 @@ func TestRunWritesJSONLAndMetadata(t *testing.T) {
 	if results[0].Parser != "basic" || results[0].Blocks != 2 {
 		t.Errorf("txt result = %+v", results[0])
 	}
+	docDir := filepath.Join(out, results[0].DocID)
+	if results[0].Output != filepath.Join(docDir, "content.jsonl") ||
+		results[0].MetadataPath != filepath.Join(docDir, "meta.json") ||
+		results[0].SidecarPath != filepath.Join(docDir, "parsed") {
+		t.Errorf("unexpected per-document layout: %+v", results[0])
+	}
 	blocks := readBlocks(t, results[0].Output)
 	if len(blocks) != 2 || blocks[0].Content != "one" || blocks[1].Content != "two" {
 		t.Errorf("txt blocks = %+v", blocks)
@@ -227,7 +233,7 @@ func TestDocWriterEquationSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(dir, "doc_eq.parsed", "equations.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "doc_eq", "parsed", "equations.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +343,15 @@ func TestRunOverwrite(t *testing.T) {
 	if _, err := orch.Run(context.Background(), []string{txt}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(out, DefaultDocID(mustAbs(t, txt))+".parsed")); err != nil {
+	docDir := filepath.Join(out, DefaultDocID(mustAbs(t, txt)))
+	if _, err := os.Stat(filepath.Join(docDir, "parsed")); err != nil {
 		t.Fatalf("sidecar missing after first run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(docDir, "content.jsonl")); err != nil {
+		t.Fatalf("content missing after first run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(docDir, "meta.json")); err != nil {
+		t.Fatalf("metadata missing after first run: %v", err)
 	}
 
 	orch = newOrch(t, parser.Default(), out, nil)

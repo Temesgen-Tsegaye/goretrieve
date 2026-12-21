@@ -4,7 +4,6 @@ import (
 	"fmt"
 	pathpkg "path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -21,22 +20,6 @@ type EngineSpec struct {
 type routingRule struct {
 	pattern string
 	engine  string
-}
-
-var parserHintRE = regexp.MustCompile(`\.\[([a-z0-9_-]+)\](\.[^.]+)$`)
-
-// FilenameHint returns the engine from a trailing ".[engine].ext" hint.
-func FilenameHint(file string) string {
-	base := filepath.Base(file)
-	m := parserHintRE.FindStringSubmatch(strings.ToLower(base))
-	if m == nil {
-		return ""
-	}
-	engine := m[1]
-	if i := strings.IndexByte(engine, '-'); i >= 0 {
-		engine = engine[:i]
-	}
-	return engine
 }
 
 func compileRules(specs []string) []routingRule {
@@ -179,6 +162,9 @@ type SelectOptions struct {
 	Fallback *bool
 	// PerFile is a per-file override map keyed by path (highest priority).
 	PerFile map[string]string
+	// Routing overrides the registry's active routing snapshot for this
+	// resolution (used for per-project routing stored in the database).
+	Routing *RoutingConfig
 }
 
 // Selection reports the parser chosen for a file and why.
@@ -204,14 +190,14 @@ func ExtensionOf(path string) (string, error) {
 //
 //  1. per-file override
 //  2. batch override (unless "auto")
-//  3. filename hint (report.[engine].pdf)
-//  4. ordered routing rules (first matching pattern wins)
-//  5. exact extension routing
-//  6. default parser
+//  3. ordered routing rules (first matching pattern wins)
+//  4. exact extension routing
+//  5. default parser
 //
 // When fallback is enabled and the highest-precedence engine is unsupported or
-// unavailable, later rules are tried in order. When fallback is disabled, only
-// the highest-precedence rule is considered and failures return a clear error
+// unavailable, later rules are tried in order, followed by any other registered
+// engine that supports the extension. When fallback is disabled, only the
+// highest-precedence rule is considered and failures return a clear error
 // rather than silently switching engines.
 func (r *Registry) Resolve(path string, opts SelectOptions) (Selection, error) {
 	ext, err := ExtensionOf(path)
@@ -219,7 +205,20 @@ func (r *Registry) Resolve(path string, opts SelectOptions) (Selection, error) {
 		return Selection{File: path, Err: err.Error()}, err
 	}
 
-	fallback := r.cfg.Fallback.Enabled
+	r.mu.RLock()
+	cfg := r.cfg
+	rules := append([]routingRule(nil), r.rules...)
+	r.mu.RUnlock()
+	if opts.Routing != nil {
+		rc := normalizeRouting(*opts.Routing)
+		cfg.Default = rc.Default
+		cfg.Routing = rc.Routing
+		cfg.Rules = rc.Rules
+		cfg.Fallback = rc.Fallback
+		rules = compileRules(rc.Rules)
+	}
+
+	fallback := cfg.Fallback.Enabled
 	if opts.Fallback != nil {
 		fallback = *opts.Fallback
 	}
@@ -235,18 +234,33 @@ func (r *Registry) Resolve(path string, opts SelectOptions) (Selection, error) {
 	if opts.Parser != "" && opts.Parser != "auto" {
 		candidates = append(candidates, candidate{opts.Parser, "explicit batch override"})
 	}
-	if hint := FilenameHint(path); hint != "" {
-		candidates = append(candidates, candidate{hint, "filename hint"})
-	}
-	for _, rule := range r.rules {
+	for _, rule := range rules {
 		if matched, _ := pathpkg.Match(rule.pattern, ext); matched {
 			candidates = append(candidates, candidate{rule.engine, "routing rule"})
 		}
 	}
-	if name, ok := r.cfg.Routing["."+ext]; ok {
+	if name, ok := cfg.Routing["."+ext]; ok {
 		candidates = append(candidates, candidate{name, "extension routing"})
 	}
-	candidates = append(candidates, candidate{r.cfg.Default, "default parser"})
+	candidates = append(candidates, candidate{cfg.Default, "default parser"})
+
+	if fallback {
+		// If the configured candidates cannot handle the file (for example a
+		// PDF routed to an unavailable Docling service after Basic became
+		// text-only), fall back to another registered engine that advertises
+		// the extension.
+		seen := make(map[string]bool, len(candidates))
+		for _, c := range candidates {
+			seen[c.name] = true
+		}
+		for _, name := range r.Engines() {
+			if seen[name] || !r.Supports(name, ext) {
+				continue
+			}
+			candidates = append(candidates, candidate{name, "compatible parser"})
+			seen[name] = true
+		}
+	}
 
 	var firstErr error
 	for i, c := range candidates {
@@ -297,6 +311,130 @@ func (r *Registry) checkUsable(path, name, ext string) error {
 	return nil
 }
 
+// RoutingConfig is the mutable parser-routing subset of Config. It is stored
+// in the KV database and exposed through the HTTP API and CLI.
+type RoutingConfig struct {
+	Default  string            `yaml:"default" json:"default"`
+	Routing  map[string]string `yaml:"routing" json:"routing"`
+	Rules    []string          `yaml:"rules" json:"rules"`
+	Fallback FallbackConfig    `yaml:"fallback" json:"fallback"`
+}
+
+// RoutingConfig returns a deep copy of the current routing settings.
+func (r *Registry) RoutingConfig() RoutingConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.cfg.RoutingConfig()
+}
+
+// RoutingConfig extracts the routing subset from a parser configuration.
+func (c Config) RoutingConfig() RoutingConfig {
+	return normalizeRouting(RoutingConfig{
+		Default:  c.Default,
+		Routing:  cloneRouting(c.Routing),
+		Rules:    append([]string(nil), c.Rules...),
+		Fallback: c.Fallback,
+	})
+}
+
+// normaliseRouting normalises user-supplied routing settings without mutating
+// unrelated parser configuration.
+func normalizeRouting(rc RoutingConfig) RoutingConfig {
+	rc.Default = strings.ToLower(strings.TrimSpace(rc.Default))
+	if rc.Default == "" {
+		rc.Default = "basic"
+	}
+	norm := make(map[string]string, len(rc.Routing))
+	for k, v := range rc.Routing {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "" || k == "." {
+			continue
+		}
+		if !strings.HasPrefix(k, ".") {
+			k = "." + k
+		}
+		norm[k] = strings.ToLower(strings.TrimSpace(v))
+	}
+	rc.Routing = norm
+	rules := make([]string, 0, len(rc.Rules))
+	for _, rule := range rc.Rules {
+		rule = strings.TrimSpace(rule)
+		if rule != "" {
+			rules = append(rules, rule)
+		}
+	}
+	rc.Rules = rules
+	return rc
+}
+
+func cloneRouting(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// ValidateRoutingConfig checks routing settings against the registered
+// engines without changing the live registry.
+func (r *Registry) ValidateRoutingConfig(rc RoutingConfig) (RoutingConfig, error) {
+	rc = normalizeRouting(rc)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if err := r.validateRoutingLocked(rc); err != nil {
+		return rc, err
+	}
+	return rc, nil
+}
+
+func (r *Registry) validateRoutingLocked(rc RoutingConfig) error {
+	if _, ok := r.engines[rc.Default]; !ok {
+		return fmt.Errorf("parser routing: unknown default engine %q", rc.Default)
+	}
+	for ext, name := range rc.Routing {
+		if name == "" {
+			return fmt.Errorf("parser routing: empty engine for extension %q", ext)
+		}
+		if _, ok := r.engines[name]; !ok {
+			return fmt.Errorf("parser routing: unknown engine %q for extension %q", name, ext)
+		}
+	}
+	for _, spec := range rc.Rules {
+		pattern, engine, ok := strings.Cut(spec, ":")
+		if !ok {
+			return fmt.Errorf("parser routing: invalid rule %q (want pattern:engine)", spec)
+		}
+		pattern = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pattern)), ".")
+		engine = strings.ToLower(strings.TrimSpace(engine))
+		if pattern == "" || engine == "" {
+			return fmt.Errorf("parser routing: invalid rule %q (want pattern:engine)", spec)
+		}
+		if _, err := pathpkg.Match(pattern, "pdf"); err != nil {
+			return fmt.Errorf("parser routing: invalid rule pattern %q: %w", pattern, err)
+		}
+		if _, ok := r.engines[engine]; !ok {
+			return fmt.Errorf("parser routing: unknown engine %q in rule %q", engine, spec)
+		}
+	}
+	return nil
+}
+
+// SetRoutingConfig validates and applies routing settings atomically. The
+// persisted parser instances and engine specs are left untouched.
+func (r *Registry) SetRoutingConfig(rc RoutingConfig) error {
+	rc = normalizeRouting(rc)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.validateRoutingLocked(rc); err != nil {
+		return err
+	}
+	r.cfg.Default = rc.Default
+	r.cfg.Routing = cloneRouting(rc.Routing)
+	r.cfg.Rules = append([]string(nil), rc.Rules...)
+	r.cfg.Fallback = rc.Fallback
+	r.rules = compileRules(rc.Rules)
+	return nil
+}
 func normalizeExts(exts []string) []string {
 	seen := make(map[string]bool, len(exts))
 	out := make([]string, 0, len(exts))

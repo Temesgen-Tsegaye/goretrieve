@@ -3,7 +3,6 @@
 package app
 
 import (
-	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 	"goretrieve/internal/parser/advanced"
 	"goretrieve/internal/parser/basic"
@@ -13,15 +12,11 @@ import (
 // Build assembles a fully wired Registry from the built-in engine specs.
 func Build(cfg parser.Config) (*parser.Registry, error) {
 	reg := parser.NewRegistry(cfg)
-	var ocrClient *ocr.Client
-	if cfg.OCR.Enabled {
-		ocrClient = ocr.New(cfg.OCR)
-	}
 	for _, spec := range parser.BuiltinEngineSpecs(cfg) {
 		switch spec.Name {
 		case "basic":
 			spec.Factory = func() (parser.Parser, error) {
-				return basic.NewWithOCR(cfg.Limits, ocrClient), nil
+				return basic.New(cfg.Limits), nil
 			}
 		case "advanced":
 			spec.Factory = func() (parser.Parser, error) {

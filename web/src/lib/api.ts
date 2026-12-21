@@ -1,3 +1,5 @@
+import { getActiveProjectId } from "@/lib/project";
+
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/+$/, "");
 
 export class ApiError extends Error {
@@ -14,6 +16,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
+  if (!headers.has("X-Project-ID")) {
+    const projectId = getActiveProjectId();
+    if (projectId) headers.set("X-Project-ID", projectId);
   }
   let res: Response;
   try {
@@ -72,6 +78,7 @@ export interface ConfigInfo {
 }
 
 export interface Stats {
+  project_id?: string;
   documents: number;
   processed: number;
   failed: number;
@@ -86,6 +93,7 @@ export interface Stats {
 }
 
 export interface DocumentSummary {
+  project_id?: string;
   doc_id: string;
   file_path: string;
   status: string;
@@ -131,6 +139,7 @@ export interface DocumentDetail extends DocumentSummary {
 }
 
 export interface IngestResult {
+  project_id?: string;
   doc_id: string;
   file_path: string;
   status: string;
@@ -150,7 +159,7 @@ export interface IngestIssue {
   message: string;
 }
 
-export type IngestEntryStatus = "pending" | "processing" | "passed" | "failed" | "skipped";
+export type IngestEntryStatus = "pending" | "processing" | "parsed" | "passed" | "failed" | "skipped";
 
 export interface IngestEntry {
   file: string;
@@ -165,14 +174,24 @@ export interface IngestEntry {
 
 export interface UploadJob {
   job_id: string;
+  project_id?: string;
   filename: string;
-  status: "pending" | "running" | "completed" | "failed";
+  phase?: "parse" | "chunk";
+  status: "pending" | "running" | "parsed" | "completed" | "failed";
   entries: IngestEntry[];
   results?: IngestResult[];
   errors?: IngestIssue[];
   skipped?: IngestIssue[];
   error?: string;
   duration_ms?: number;
+}
+
+export interface ChunkUploadPayload {
+  strategy?: string;
+  process_options?: string;
+  chunk_token_size?: number;
+  chunk_overlap_token_size?: number;
+  chunk_options?: Record<string, unknown>;
 }
 
 export interface IngestBatchResult {
@@ -182,6 +201,7 @@ export interface IngestBatchResult {
 }
 
 export interface IngestTextPayload {
+  project_id?: string;
   name?: string;
   content: string;
   doc_id?: string;
@@ -192,6 +212,7 @@ export interface IngestTextPayload {
 }
 
 export interface QueryPayload {
+  project_id?: string;
   query: string;
   mode?: string;
   top_k?: number;
@@ -225,11 +246,70 @@ export interface RetrieveResult {
   answer_error?: string;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectListResponse {
+  projects: Project[];
+  count: number;
+  default_project_id: string;
+}
+
+export interface CreateProjectInput {
+  id?: string;
+  name: string;
+  description?: string;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  description?: string;
+}
+
+export interface RoutingConfig {
+  default: string;
+  routing: Record<string, string>;
+  rules: string[];
+  fallback: { enabled: boolean };
+}
+
+export interface ParserEngineInfo {
+  name: string;
+  extensions: string[];
+  available: boolean;
+  error?: string;
+}
+
+export interface ParserRoutingResponse {
+  config: RoutingConfig;
+  engines: ParserEngineInfo[];
+}
+
 export const api = {
   health: () => request<{ status: string; version?: string; uptime_secs?: number }>("/api/health"),
+  projects: () => request<ProjectListResponse>("/api/projects"),
+  createProject: (input: CreateProjectInput) =>
+    request<Project>("/api/projects", { method: "POST", body: JSON.stringify(input) }),
+  project: (id: string) => request<Project>(`/api/projects/${encodeURIComponent(id)}`),
+  updateProject: (id: string, input: UpdateProjectInput) =>
+    request<Project>(`/api/projects/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
+  deleteProject: (id: string) =>
+    request<{ deleted: string }>(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
   config: () => request<ConfigInfo>("/api/config"),
   stats: () => request<Stats>("/api/stats"),
   documents: () => request<{ documents: DocumentSummary[]; count: number }>("/api/documents"),
+  parserRouting: () => request<ParserRoutingResponse>("/api/parser/routing"),
+  updateParserRouting: (config: RoutingConfig) =>
+    request<ParserRoutingResponse>("/api/parser/routing", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
+  resetParserRouting: () => request<ParserRoutingResponse>("/api/parser/routing", { method: "DELETE" }),
   document: (id: string) => request<DocumentDetail>(`/api/documents/${encodeURIComponent(id)}`),
   deleteDocument: (id: string) =>
     request<{ deleted: string }>(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -246,6 +326,11 @@ export const api = {
       body: fileForm(file, fields, { async: "1" }),
     }),
   uploadJob: (id: string) => request<UploadJob>(`/api/uploads/${encodeURIComponent(id)}`),
+  chunkUploadJob: (id: string, payload: ChunkUploadPayload) =>
+    request<UploadJob>(`/api/uploads/${encodeURIComponent(id)}/chunk`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   retrieve: (payload: QueryPayload) =>
     request<RetrieveResult>("/api/retrieve", {
       method: "POST",

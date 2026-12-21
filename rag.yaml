@@ -56,10 +56,12 @@ server:
 
 storage:
   # "memory" works with zero setup and resets on restart.
-  # "postgres" uses PostgreSQL for KV + pgvector for chunk vectors. Set
-  # GORETRIEVE_POSTGRES_DSN (or storage.postgres_dsn) and start the optional
-  # service with: docker compose --profile postgres up -d postgres
-  backend: memory
+  # "postgres" uses PostgreSQL for KV + pgvector for chunk vectors, so
+  # projects, documents, chunks, vectors and routing persist across restarts
+  # and are shared by the UI, server and CLI. Set GORETRIEVE_POSTGRES_DSN in
+  # .env and start the service with:
+  #   docker compose --profile postgres up -d postgres
+  backend: postgres
   postgres_dsn_env: GORETRIEVE_POSTGRES_DSN
   kv_table: goretrieve_kv
   vector_table: goretrieve_chunks_vdb

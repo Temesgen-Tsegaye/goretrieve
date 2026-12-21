@@ -116,10 +116,12 @@ func expandZipArchive(archive fileEntry, workspace string, depth int) ([]fileEnt
 		label := archiveLabel + "!" + clean
 		abs := absArchive + "!" + clean
 		entry := fileEntry{
-			path:       dest,
-			abs:        abs,
-			sourcePath: label,
-			display:    label,
+			path:         dest,
+			abs:          abs,
+			sourcePath:   label,
+			display:      label,
+			archive:      archiveLabel,
+			archiveEntry: clean,
 		}
 		if strings.EqualFold(path.Ext(clean), ".zip") && depth < maxArchiveDepth {
 			nested, nerr := expandZipArchive(entry, workspace, depth+1)

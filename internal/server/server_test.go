@@ -339,15 +339,65 @@ func TestAsyncZipUploadJobProgress(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
 			t.Fatal(err)
 		}
+		if job.Status == "parsed" || job.Status == "failed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parse job did not finish: %+v", job.Entries)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.Status != "parsed" || job.Phase != "parse" {
+		t.Fatalf("parse job = %+v, want status parsed in parse phase", job)
+	}
+	if len(job.Results) != 0 {
+		t.Fatalf("parse-only job should not have chunk results yet: %+v", job.Results)
+	}
+	parseCounts := map[string]int{}
+	for _, entry := range job.Entries {
+		parseCounts[entry.Status]++
+		if entry.Status == rag.IngestEntryParsed && entry.DocID == "" {
+			t.Fatalf("parsed entry missing doc id: %+v", entry)
+		}
+	}
+	if parseCounts[rag.IngestEntryParsed] != 2 || parseCounts[rag.IngestEntrySkipped] != 1 ||
+		parseCounts[rag.IngestEntryPending] != 0 || parseCounts[rag.IngestEntryProcessing] != 0 {
+		t.Fatalf("parse entry status counts = %+v (%+v)", parseCounts, job.Entries)
+	}
+
+	// Chunking is a separate explicit step after reviewing parse results.
+	chunkRec := doJSON(t, h, http.MethodPost, "/api/uploads/"+job.JobID+"/chunk", map[string]any{"strategy": "R"})
+	if chunkRec.Code != http.StatusAccepted {
+		t.Fatalf("chunk start status = %d: %s", chunkRec.Code, chunkRec.Body.String())
+	}
+	var started uploadJobSnapshot
+	if err := json.Unmarshal(chunkRec.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	if started.Status != "running" || started.Phase != "chunk" {
+		t.Fatalf("chunk start snapshot = %+v", started)
+	}
+	job = started
+
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/uploads/"+job.JobID, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("job status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+			t.Fatal(err)
+		}
 		if job.Status == "completed" || job.Status == "failed" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("job did not finish: %+v", job.Entries)
+			t.Fatalf("chunk job did not finish: %+v", job.Entries)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if job.Status != "completed" || len(job.Results) != 2 || len(job.Skipped) != 1 || len(job.Errors) != 0 {
+	if job.Status != "completed" || job.Phase != "chunk" || len(job.Results) != 2 || len(job.Skipped) != 1 || len(job.Errors) != 0 {
 		t.Fatalf("finished job = %+v", job)
 	}
 	counts := map[string]int{}
@@ -357,7 +407,9 @@ func TestAsyncZipUploadJobProgress(t *testing.T) {
 			t.Fatalf("passed entry missing result data: %+v", entry)
 		}
 	}
-	if counts[rag.IngestEntryPassed] != 2 || counts[rag.IngestEntrySkipped] != 1 || counts[rag.IngestEntryPending] != 0 || counts[rag.IngestEntryProcessing] != 0 {
+	if counts[rag.IngestEntryPassed] != 2 || counts[rag.IngestEntrySkipped] != 1 ||
+		counts[rag.IngestEntryPending] != 0 || counts[rag.IngestEntryProcessing] != 0 ||
+		counts[rag.IngestEntryParsed] != 0 {
 		t.Fatalf("entry status counts = %+v (%+v)", counts, job.Entries)
 	}
 
@@ -365,6 +417,10 @@ func TestAsyncZipUploadJobProgress(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/uploads/missing", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing job status = %d, want 404", rec.Code)
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/uploads/missing/chunk", map[string]any{"strategy": "R"})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing chunk job status = %d, want 404", rec.Code)
 	}
 }
 
@@ -390,5 +446,291 @@ func TestCORS(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("unexpected allow-origin for disallowed origin")
+	}
+}
+
+func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
+	h, _, _ := newTestServer(t)
+
+	rec := doJSON(t, h, http.MethodGet, "/api/parser/routing", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get routing status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var current struct {
+		Config  parser.RoutingConfig   `json:"config"`
+		Engines []rag.ParserEngineInfo `json:"engines"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Config.Default != "basic" || len(current.Engines) != 3 {
+		t.Fatalf("initial routing response = %+v", current)
+	}
+
+	updated := parser.RoutingConfig{
+		Default:  "advanced",
+		Routing:  map[string]string{".md": "basic", ".pdf": "advanced"},
+		Rules:    []string{"doc*:advanced"},
+		Fallback: parser.FallbackConfig{Enabled: true},
+	}
+	rec = doJSON(t, h, http.MethodPut, "/api/parser/routing", updated)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put routing status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Config.Default != "advanced" || current.Config.Routing[".md"] != "basic" ||
+		!current.Config.Fallback.Enabled {
+		t.Fatalf("updated routing response = %+v", current)
+	}
+
+	// A .md upload now follows the database route to the Basic text parser
+	// instead of the rag.yaml Advanced route.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "routed.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(fw, "# Heading\n\nBody text."); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("async", "1")
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var job uploadJobSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/uploads/"+job.JobID, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("job status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status == "parsed" || job.Status == "failed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parse job timeout: %+v", job)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.Status != "parsed" || len(job.Entries) != 1 || job.Entries[0].Parser != "basic" {
+		t.Fatalf("routed parse job = %+v", job)
+	}
+
+	// Invalid engine names are rejected and leave existing config intact.
+	rec = doJSON(t, h, http.MethodPut, "/api/parser/routing", parser.RoutingConfig{
+		Default: "bogus",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid put status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodDelete, "/api/parser/routing", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete routing status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Config.Default != "basic" || current.Config.Routing[".md"] != "advanced" ||
+		current.Config.Fallback.Enabled {
+		t.Fatalf("reset routing response = %+v", current)
+	}
+}
+
+func doJSONProject(t *testing.T, h http.Handler, method, path, projectID string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if projectID != "" {
+		req.Header.Set("X-Project-ID", projectID)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestProjectsAPIAndIsolation(t *testing.T) {
+	h, _, _ := newTestServer(t)
+
+	rec := doJSONProject(t, h, http.MethodGet, "/api/projects", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list projects status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Projects []rag.Project `json:"projects"`
+		Count    int           `json:"count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Count != 1 || list.Projects[0].ID != rag.DefaultProjectID {
+		t.Fatalf("initial projects = %+v", list)
+	}
+
+	rec = doJSONProject(t, h, http.MethodPost, "/api/projects", "", map[string]any{
+		"id":          "finance",
+		"name":        "Finance",
+		"description": "Quarterly reports",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created rag.Project
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID != "finance" || created.Name != "Finance" {
+		t.Fatalf("created project = %+v", created)
+	}
+
+	// Invalid and duplicate project ids are rejected cleanly.
+	rec = doJSONProject(t, h, http.MethodPost, "/api/projects", "", map[string]any{"id": "bad id!", "name": "Bad"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid project status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodPost, "/api/projects", "", map[string]any{"id": "finance", "name": "Again"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate project status = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+
+	// Ingest text into finance via header; same endpoint without header writes default.
+	rec = doJSONProject(t, h, http.MethodPost, "/api/documents/text", "finance", map[string]any{
+		"name":     "finance.txt",
+		"content":  "Quarterly budget closes every invoice with itemized receipts.",
+		"strategy": "R",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("finance ingest status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var ingested rag.IngestResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &ingested); err != nil {
+		t.Fatal(err)
+	}
+	if ingested.ProjectID != "finance" || ingested.DocID == "" {
+		t.Fatalf("finance ingest result = %+v", ingested)
+	}
+	rec = doJSONProject(t, h, http.MethodPost, "/api/documents/text", "", map[string]any{
+		"name":     "leave.txt",
+		"content":  "Employees receive twenty days of annual leave each year.",
+		"strategy": "R",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("default ingest status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "finance", nil)
+	var docs struct {
+		Documents []rag.DocumentSummary `json:"documents"`
+		Count     int                   `json:"count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &docs); err != nil {
+		t.Fatal(err)
+	}
+	if docs.Count != 1 || docs.Documents[0].FilePath != "finance.txt" || docs.Documents[0].ProjectID != "finance" {
+		t.Fatalf("finance documents = %+v", docs)
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &docs); err != nil {
+		t.Fatal(err)
+	}
+	if docs.Count != 1 || docs.Documents[0].FilePath != "leave.txt" {
+		t.Fatalf("default documents = %+v", docs)
+	}
+
+	rec = doJSONProject(t, h, http.MethodPost, "/api/retrieve", "finance", map[string]any{
+		"query": "quarterly budget invoices receipts",
+		"mode":  "keyword",
+		"top_k": 3,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finance retrieve status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var res struct {
+		Hits []struct {
+			DocID string `json:"doc_id"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hits) == 0 || res.Hits[0].DocID != ingested.DocID {
+		t.Fatalf("finance retrieve hits = %+v", res.Hits)
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/documents/"+ingested.DocID, "", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("finance doc visible in default status = %d, want 404", rec.Code)
+	}
+
+	// Routing/fallback is project-scoped too.
+	rec = doJSONProject(t, h, http.MethodPut, "/api/parser/routing", "finance", parser.RoutingConfig{
+		Default:  "advanced",
+		Routing:  map[string]string{".txt": "basic"},
+		Fallback: parser.FallbackConfig{Enabled: true},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update finance routing status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/parser/routing", "finance", nil)
+	var routingResp struct {
+		Config parser.RoutingConfig `json:"config"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
+		t.Fatal(err)
+	}
+	if routingResp.Config.Default != "advanced" || !routingResp.Config.Fallback.Enabled {
+		t.Fatalf("finance routing = %+v", routingResp.Config)
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/parser/routing", "", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
+		t.Fatal(err)
+	}
+	if routingResp.Config.Default != "basic" || routingResp.Config.Fallback.Enabled {
+		t.Fatalf("default routing leaked finance settings: %+v", routingResp.Config)
+	}
+
+	// Project metadata update and deletion rules.
+	rec = doJSONProject(t, h, http.MethodPut, "/api/projects/finance", "", map[string]any{"name": "Finance & Accounting"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update project status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodDelete, "/api/projects/default", "", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("delete default status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodDelete, "/api/projects/finance", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete finance status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "finance", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("documents after project delete status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default documents after finance delete status = %d: %s", rec.Code, rec.Body.String())
 	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync"
 	"text/tabwriter"
 	"time"
@@ -12,12 +13,14 @@ import (
 	"goretrieve/internal/app"
 	"goretrieve/internal/convert"
 	"goretrieve/internal/ingest"
+	"goretrieve/internal/rag"
 )
 
 func newIngestCommand() *cobra.Command {
 	var (
 		configPath string
 		parserName string
+		projectID  string
 		outputDir  string
 		format     string
 		fallback   bool
@@ -33,9 +36,9 @@ func newIngestCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ingest [flags] <file-or-dir>...",
 		Short: "Parse documents into streamed JSONL content blocks",
-		Long: "Parse one or more documents into <output>/<doc_id>.jsonl plus a\n" +
-			"<doc_id>.meta.json summary. Directories are read one level deep unless\n" +
-			"--recursive is set.",
+		Long: "Parse one or more documents into <output>/<doc_id>/ containing\n" +
+			"content.jsonl, meta.json and a parsed/ sidecar directory. Directories are\n" +
+			"read one level deep unless --recursive is set.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "jsonl" {
@@ -49,6 +52,11 @@ func newIngestCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			cfg, err = applyStoredRoutingToParserConfig(cmd.Context(), configPath, projectID, cfg)
+			if err != nil {
+				return err
+			}
+			projectID = rag.NormalizeProjectID(projectID)
 			reg, err := app.Build(cfg)
 			if err != nil {
 				return err
@@ -56,11 +64,12 @@ func newIngestCommand() *cobra.Command {
 
 			opts := ingest.Options{
 				Registry:  reg,
-				OutputDir: outputDir,
+				OutputDir: filepath.Join(outputDir, projectID),
 				Overwrite: overwrite,
 				Workers:   workers,
 				Recursive: recursive,
 				Parser:    parserName,
+				ProjectID: projectID,
 				DryRun:    dryRun,
 			}
 			if cmd.Flags().Changed("fallback") {
@@ -120,6 +129,7 @@ func newIngestCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&configPath, "config", "", "parser config file (default: rag.yaml if present)")
 	flags.StringVar(&parserName, "parser", "auto", "parser override: auto or an engine name")
+	flags.StringVar(&projectID, "project", rag.DefaultProjectID, "project id")
 	flags.BoolVar(&fallback, "fallback", false, "allow fallback routing when the selected engine is unavailable (overrides config)")
 	flags.StringVarP(&outputDir, "output", "o", "extracted", "output directory")
 	flags.StringVar(&format, "format", "jsonl", "output format (jsonl)")

@@ -25,23 +25,17 @@ func TestRoutingForNewFormats(t *testing.T) {
 	}
 }
 
-func TestBasicImagesOnlyWithOCR(t *testing.T) {
-	plain := BuiltinEngineSpecs(Default())
-	for _, spec := range plain {
-		if spec.Name == "basic" && containsStr(spec.Extensions, "png") {
-			t.Error("basic should not advertise png without OCR")
-		}
-	}
+func TestBasicIsTextOnly(t *testing.T) {
 	cfg := Default()
 	cfg.OCR.Enabled = true
-	withOCR := BuiltinEngineSpecs(cfg)
-	found := false
-	for _, spec := range withOCR {
-		if spec.Name == "basic" && containsStr(spec.Extensions, "png") {
-			found = true
+	for _, spec := range BuiltinEngineSpecs(cfg) {
+		if spec.Name != "basic" {
+			continue
 		}
-	}
-	if !found {
-		t.Error("basic should advertise image extensions when OCR is enabled")
+		for _, ext := range []string{"png", "jpg", "pdf", "docx", "pptx", "xlsx", "odt", "epub"} {
+			if containsStr(spec.Extensions, ext) {
+				t.Errorf("basic should not advertise %q", ext)
+			}
+		}
 	}
 }

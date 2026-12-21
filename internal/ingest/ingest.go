@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +32,8 @@ type LegacyConverter interface {
 type Options struct {
 	Registry *parser.Registry
 
-	// OutputDir receives <doc_id>.jsonl and <doc_id>.meta.json files.
+	// OutputDir receives one <doc_id>/ directory per document containing
+	// content.jsonl, meta.json and parsed/ sidecar files.
 	OutputDir string
 	// Overwrite allows replacing existing output files.
 	Overwrite bool
@@ -44,6 +47,10 @@ type Options struct {
 	Fallback *bool
 	// PerFile maps individual paths to parser names.
 	PerFile map[string]string
+	// Routing overrides parser routing for this batch (per-project routing).
+	Routing *parser.RoutingConfig
+	// ProjectID is recorded in parsed metadata for provenance.
+	ProjectID string
 	// DryRun resolves and reports selections without parsing or writing.
 	DryRun bool
 	// DocID generates a document id from an absolute file path. Defaults to
@@ -108,10 +115,12 @@ func DefaultDocID(absPath string) string {
 }
 
 type fileEntry struct {
-	path       string // actual path on disk to parse
-	abs        string // logical absolute path used for stable doc IDs
-	sourcePath string // provenance path when path is a temp extraction
-	display    string // path shown in results/reports
+	path         string // actual path on disk to parse
+	abs          string // logical absolute path used for stable doc IDs
+	sourcePath   string // provenance path when path is a temp extraction
+	display      string // path shown in results/reports
+	archive      string // archive display path for ZIP entries
+	archiveEntry string // original directory-preserving path inside the archive
 }
 
 // Run expands inputs and processes every file. Fatal setup errors are returned
@@ -145,6 +154,7 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 		Parser:   o.opts.Parser,
 		Fallback: o.opts.Fallback,
 		PerFile:  o.opts.PerFile,
+		Routing:  o.opts.Routing,
 	}
 
 	if o.opts.DryRun {
@@ -208,7 +218,18 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 			}
 			ordered[i] = res
 			if o.opts.OnResult != nil {
-				o.opts.OnResult(res)
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("ingest result callback panic",
+								"file", displayPath(f),
+								"panic", fmt.Sprint(r),
+								"stack", string(debug.Stack()),
+							)
+						}
+					}()
+					o.opts.OnResult(res)
+				}()
 			}
 		}
 	}
@@ -227,8 +248,24 @@ func (o *Orchestrator) Run(ctx context.Context, inputs []string) ([]Result, erro
 
 func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts parser.SelectOptions, workspace string) (res Result) {
 	start := time.Now()
-	res = Result{File: displayPath(f)}
-	defer func() { res.Duration = time.Since(start) }()
+	label := displayPath(f)
+	res = Result{File: label}
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("ingest file panic",
+				"file", label,
+				"panic", fmt.Sprint(r),
+				"stack", string(debug.Stack()),
+			)
+			res = Result{
+				File:     label,
+				Err:      fmt.Errorf("internal panic while parsing %s: %v", label, r),
+				Duration: time.Since(start),
+			}
+			return
+		}
+		res.Duration = time.Since(start)
+	}()
 
 	if err := ctx.Err(); err != nil {
 		res.Err = err
@@ -310,8 +347,25 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 		DocID:      res.DocID,
 	}, w)
 	if err != nil {
-		res.Err = err
+		res.Err = rewriteErrPath(err, parsePath, label)
 		return res
+	}
+	if o.opts.ProjectID != "" && meta.Extra == nil {
+		meta.Extra = map[string]any{}
+	}
+	if o.opts.ProjectID != "" {
+		meta.Extra["project_id"] = o.opts.ProjectID
+	}
+	if f.archiveEntry != "" {
+		if meta.Extra == nil {
+			meta.Extra = map[string]any{}
+		}
+		// Keep the original ZIP directory structure together with the parsed
+		// document so downstream consumers can reconstruct where it lived.
+		if f.archive != "" {
+			meta.Extra["archive"] = f.archive
+		}
+		meta.Extra["archive_path"] = f.archiveEntry
 	}
 	if err := w.commit(meta); err != nil {
 		res.Err = err
@@ -324,6 +378,26 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	res.Blocks = w.count
 	res.CharCount = meta.CharCount
 	return res
+}
+
+type pathRewriteError struct {
+	msg string
+	err error
+}
+
+func (e pathRewriteError) Error() string { return e.msg }
+func (e pathRewriteError) Unwrap() error { return e.err }
+
+// rewriteErrPath displays the logical upload/archive path instead of the
+// temporary extraction path while preserving errors.Is/As behavior.
+func rewriteErrPath(err error, path, label string) error {
+	if err == nil || path == "" || path == label {
+		return err
+	}
+	return pathRewriteError{
+		msg: strings.ReplaceAll(err.Error(), path, label),
+		err: err,
+	}
 }
 
 func fileHash(path string) (string, error) {
