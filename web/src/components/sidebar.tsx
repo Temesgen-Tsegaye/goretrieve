@@ -7,7 +7,6 @@ import {
   IconDatabase,
   IconGrid,
   IconLayers,
-  IconLibrary,
   IconSearch,
   IconShield,
   IconUpload,
@@ -18,7 +17,6 @@ import { api } from "@/lib/api";
 const links = [
   { href: "/", label: "Overview", icon: IconGrid, isActive: (p: string) => p === "/" },
   { href: "/ingest", label: "Ingest", icon: IconUpload, isActive: (p: string) => p.startsWith("/ingest") },
-  { href: "/documents", label: "Library", icon: IconLibrary, isActive: (p: string) => p.startsWith("/documents") },
   { href: "/search", label: "Retrieve", icon: IconSearch, isActive: (p: string) => p.startsWith("/search") },
   { href: "/projects", label: "Projects", icon: IconDatabase, isActive: (p: string) => p.startsWith("/projects") },
   { href: "/settings", label: "Routing", icon: IconShield, isActive: (p: string) => p.startsWith("/settings") },

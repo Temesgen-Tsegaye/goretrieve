@@ -10,16 +10,16 @@ import {
   IconLayers,
   IconRefresh,
   IconSearch,
-  IconTrash,
   IconUpload,
   IconX,
 } from "@/components/icons";
 import { useProject } from "@/components/project-provider";
-import { CopyButton, EmptyState, ErrorBanner, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
+import { IngestCanvas } from "@/components/ingest-canvas";
+import { CopyButton, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import {
   api,
   type ConfigInfo,
-  type DocumentSummary,
+  type IngestBatch,
   type IngestBatchResult,
   type IngestEntry,
   type UploadJob,
@@ -28,7 +28,6 @@ import {
   chunkMethodLabel,
   fileExtension,
   formatBytes,
-  formatChars,
   formatDuration,
   formatNumber,
   formatTimestamp,
@@ -55,10 +54,10 @@ function processString(images: boolean, tables: boolean, equations: boolean): st
 export function IngestView() {
   const { activeProject, activeProjectId } = useProject();
   const [config, setConfig] = useState<ConfigInfo | null>(null);
-  const [docs, setDocs] = useState<DocumentSummary[]>([]);
-  const [docsLoading, setDocsLoading] = useState(true);
-  const [docsError, setDocsError] = useState<string | null>(null);
-  const [deletingDoc, setDeletingDoc] = useState<string | null>(null);
+  const [ingests, setIngests] = useState<IngestBatch[]>([]);
+  const [ingestsLoading, setIngestsLoading] = useState(true);
+  const [ingestsError, setIngestsError] = useState<string | null>(null);
+  const [chunkingIngest, setChunkingIngest] = useState<string | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("file");
@@ -80,15 +79,15 @@ export function IngestView() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef(0);
 
-  const loadDocs = useCallback(async () => {
+  const loadIngests = useCallback(async () => {
     try {
-      const res = await api.documents();
-      setDocs(res.documents);
-      setDocsError(null);
+      const res = await api.ingests();
+      setIngests(res.ingests);
+      setIngestsError(null);
     } catch (err) {
-      setDocsError(err instanceof Error ? err.message : "Failed to load project files");
+      setIngestsError(err instanceof Error ? err.message : "Failed to load ingest history");
     } finally {
-      setDocsLoading(false);
+      setIngestsLoading(false);
     }
   }, []);
 
@@ -102,11 +101,23 @@ export function IngestView() {
       .catch(() => {
         // Config is only used for defaults/placeholders; ingestion surfaces its own errors.
       });
-    void loadDocs();
+    api
+      .ingests()
+      .then((res) => {
+        if (cancelled) return;
+        setIngests(res.ingests);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setIngestsError(err instanceof Error ? err.message : "Failed to load ingest history");
+      })
+      .finally(() => {
+        if (!cancelled) setIngestsLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [loadDocs]);
+  }, []);
 
   const effectiveStrategy = strategy || config?.default_strategy || "R";
   const procFlags = processString(images, tables, equations);
@@ -115,9 +126,27 @@ export function IngestView() {
   const parsedEntries = uploadJob?.entries.filter((e) => e.status === "parsed") ?? [];
   const showFileChunking = uploadJob?.status === "parsed" && parsedEntries.length > 0;
 
-  function refreshDocs() {
-    setDocsLoading(true);
-    void loadDocs();
+  function refreshIngests() {
+    setIngestsLoading(true);
+    void loadIngests();
+  }
+
+  async function chunkIngest(id: string) {
+    setChunkingIngest(id);
+    setIngestsError(null);
+    try {
+      await api.chunkIngest(id, {});
+      for (let i = 0; i < 600; i++) {
+        await sleep(700);
+        const detail = await api.ingest(id);
+        if (detail.status !== "pending" && detail.status !== "parsing" && detail.status !== "chunking") break;
+      }
+      await loadIngests();
+    } catch (err) {
+      setIngestsError(err instanceof Error ? err.message : "Chunking failed");
+    } finally {
+      setChunkingIngest(null);
+    }
   }
 
   function resetSourceForm() {
@@ -137,12 +166,8 @@ export function IngestView() {
   }
 
   function openDrawer() {
-    if (!submitting) {
-      if (uploadJob && (uploadJob.status === "completed" || uploadJob.status === "failed")) {
-        resetIngestFlow();
-      } else if (!uploadJob && result) {
-        resetIngestFlow();
-      }
+    if (!submitting && (uploadJob || result)) {
+      resetIngestFlow();
     }
     setDrawerOpen(true);
   }
@@ -179,23 +204,6 @@ export function IngestView() {
     return { size, overlap };
   }
 
-  async function removeDoc(doc: DocumentSummary) {
-    const ok = window.confirm(
-      `Delete "${doc.file_path}" and its ${formatNumber(doc.chunks_count)} chunks from this project? This cannot be undone.`,
-    );
-    if (!ok) return;
-    setDeletingDoc(doc.doc_id);
-    setDocsError(null);
-    try {
-      await api.deleteDocument(doc.doc_id);
-      setDocs((prev) => prev.filter((d) => d.doc_id !== doc.doc_id));
-    } catch (err) {
-      setDocsError(err instanceof Error ? err.message : "Delete failed");
-    } finally {
-      setDeletingDoc(null);
-    }
-  }
-
   async function submitText() {
     if (!content.trim()) {
       setError("Paste some text to ingest first.");
@@ -224,7 +232,7 @@ export function IngestView() {
       setContent("");
       setName("");
       setDocID("");
-      refreshDocs();
+      refreshIngests();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ingestion failed");
     } finally {
@@ -271,12 +279,24 @@ export function IngestView() {
         setName("");
         setDocID("");
         setError(null);
+        refreshIngests();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       if (runRef.current === runId) setSubmitting(false);
     }
+  }
+
+  async function refreshCurrentUploadJob() {
+    if (!uploadJob?.job_id) return;
+    try {
+      const updated = await api.uploadJob(uploadJob.job_id);
+      setUploadJob(updated);
+    } catch {
+      // keep existing snapshot; the detail page can still show persistent state
+    }
+    refreshIngests();
   }
 
   async function submitChunk() {
@@ -318,7 +338,7 @@ export function IngestView() {
           errors: job.errors,
           skipped: job.skipped,
         });
-        refreshDocs();
+        refreshIngests();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Chunking failed");
@@ -452,64 +472,50 @@ export function IngestView() {
     );
   }
 
-  const processedCount = docs.filter((d) => d.status === "processed").length;
-  const failedCount = docs.filter((d) => d.status === "failed").length;
-  const totalChunks = docs.reduce((sum, d) => sum + (d.chunks_count || 0), 0);
-
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow={`Project · ${activeProject?.name ?? activeProjectId}`}
-        title="Ingest & project files"
-        description="Files are scoped to the current project. Use Ingest to parse a file first, review the parse flow, then reveal chunking options only when a document is ready to chunk."
+        title="Ingest"
+        description="Upload a file or paste text. Every ingest is recorded and can be inspected from the ingest history table."
         actions={
           <>
-            <button type="button" className="btn btn-secondary" onClick={refreshDocs} disabled={docsLoading}>
-              <IconRefresh className={`h-4 w-4 ${docsLoading ? "animate-spin" : ""}`} />
+            <button type="button" className="btn btn-secondary" onClick={refreshIngests} disabled={ingestsLoading}>
+              <IconRefresh className={`h-4 w-4 ${ingestsLoading ? "animate-spin" : ""}`} />
               Refresh
             </button>
             <button type="button" className="btn btn-primary" onClick={openDrawer}>
               <IconUpload className="h-4 w-4" />
-              Ingest
+              Ingest file
             </button>
           </>
         }
       />
 
-      {docsError ? <ErrorBanner message={docsError} onRetry={refreshDocs} /> : null}
-
-      <section className="grid gap-4 sm:grid-cols-3" aria-label="Project file summary">
-        <SummaryCard label="Files" value={formatNumber(docs.length)} hint={`${formatNumber(processedCount)} processed`} />
-        <SummaryCard label="Chunks" value={formatNumber(totalChunks)} hint="indexed in this project" />
-        <SummaryCard label="Issues" value={formatNumber(failedCount)} hint="failed documents" />
-      </section>
+      {ingestsError ? <ErrorBanner message={ingestsError} onRetry={refreshIngests} /> : null}
 
       <section className="card overflow-hidden">
         <div className="flex flex-col gap-2 border-b border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Files in this project</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">Ingest history</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {formatNumber(docs.length)} document{docs.length === 1 ? "" : "s"} in{" "}
-              <span className="font-mono text-zinc-400">{activeProjectId}</span>
+              Each upload / paste is an ingest record. Open one to inspect its nested file tree, storage paths and failed entries.
             </p>
           </div>
-          <span className="text-[11px] text-zinc-500">
-            {config ? `${config.storage_backend} storage · ${config.embedding_provider} embeddings` : "Loading…"}
-          </span>
+          <span className="text-[11px] text-zinc-500">{formatNumber(ingests.length)} ingests</span>
         </div>
-
-        {docsLoading && docs.length === 0 ? (
+        {ingestsLoading && ingests.length === 0 ? (
           <div className="space-y-3 p-5 sm:p-6">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-14 w-full" />
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
             ))}
           </div>
-        ) : docs.length === 0 ? (
+        ) : ingests.length === 0 ? (
           <div className="p-5 sm:p-6">
             <EmptyState
-              icon={<IconFile className="h-5 w-5" />}
-              title="No files in this project yet"
-              description="Use the Ingest button to upload a file or paste text. Parsed files become ready to chunk before chunking options appear."
+              icon={<IconLayers className="h-5 w-5" />}
+              title="No ingest history yet"
+              description="Upload a file, zip archive or paste text to create the first ingest record."
               action={
                 <button type="button" className="btn btn-primary" onClick={openDrawer}>
                   <IconUpload className="h-4 w-4" />
@@ -523,64 +529,84 @@ export function IngestView() {
             <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-white/[0.06] text-[10px] uppercase tracking-[0.14em] text-zinc-500">
-                  <th className="px-5 py-3 font-semibold sm:px-6">File</th>
+                  <th className="px-5 py-3 font-semibold sm:px-6">Ingest name</th>
+                  <th className="px-3 py-3 font-semibold">Type</th>
                   <th className="px-3 py-3 font-semibold">Status</th>
-                  <th className="px-3 py-3 font-semibold">Parser</th>
-                  <th className="px-3 py-3 font-semibold">Chunks</th>
-                  <th className="px-3 py-3 font-semibold">Method</th>
-                  <th className="px-3 py-3 font-semibold">Updated</th>
+                  <th className="px-3 py-3 font-semibold">Entries</th>
+                  <th className="px-3 py-3 font-semibold">Created</th>
                   <th className="px-5 py-3 text-right font-semibold sm:px-6">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05]">
-                {docs.map((doc) => (
-                  <tr key={doc.doc_id} className="transition hover:bg-white/[0.02]">
+                {ingests.map((ingest) => (
+                  <tr key={ingest.id} className="transition hover:bg-white/[0.02]">
                     <td className="px-5 py-3.5 sm:px-6">
-                      <div className="flex items-center gap-3">
+                      <Link
+                        href={`/ingest/${encodeURIComponent(ingest.id)}`}
+                        className="flex items-center gap-3"
+                      >
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-[10px] font-semibold uppercase text-emerald-300">
-                          {fileExtension(doc.file_path).slice(0, 4)}
+                          {ingest.kind === "zip" ? "ZIP" : ingest.kind === "text" ? "TXT" : fileExtension(ingest.name).slice(0, 4)}
                         </span>
-                        <div className="min-w-0">
-                          <Link
-                            href={`/documents/${encodeURIComponent(doc.doc_id)}`}
-                            className="block truncate font-medium text-zinc-100 transition hover:text-emerald-300"
-                          >
-                            {doc.file_path}
-                          </Link>
-                          <span className="mt-0.5 block font-mono text-[10px] text-zinc-500" title={doc.doc_id}>
-                            {shortDocID(doc.doc_id)} · {formatChars(doc.content_length)}
-                          </span>
-                        </div>
-                      </div>
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium text-zinc-100 hover:text-emerald-300">{ingest.name}</span>
+                          <span className="mt-0.5 block font-mono text-[10px] text-zinc-500">{shortDocID(ingest.id)}</span>
+                        </span>
+                      </Link>
                     </td>
+                    <td className="px-3 py-3.5 font-mono text-xs text-zinc-400">{ingest.kind}</td>
                     <td className="px-3 py-3.5">
-                      <StatusBadge status={doc.status} />
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          ingest.status.includes("failed")
+                            ? "border-red-400/30 bg-red-400/10 text-red-300"
+                            : ingest.status.includes("error")
+                              ? "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                              : ingest.status.includes("completed")
+                                ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+                                : "border-sky-400/25 bg-sky-400/10 text-sky-300"
+                        }`}
+                      >
+                        {ingest.status.replaceAll("_", " ")}
+                      </span>
                     </td>
-                    <td className="px-3 py-3.5 font-mono text-xs text-zinc-400">{doc.parse_engine || "—"}</td>
-                    <td className="px-3 py-3.5 text-xs text-zinc-300">{formatNumber(doc.chunks_count)}</td>
-                    <td className="px-3 py-3.5 text-xs text-zinc-400">{chunkMethodLabel(doc.chunk_method)}</td>
-                    <td className="px-3 py-3.5 text-xs text-zinc-500">
-                      {formatTimestamp(doc.process_end_time || doc.process_start_time)}
+                    <td className="px-3 py-3.5 text-xs text-zinc-300">
+                      {formatNumber(ingest.total_entries)} total ·{" "}
+                      <span className="text-emerald-300">{formatNumber(ingest.chunked_entries || ingest.parsed_entries)} done</span>
+                      {ingest.failed_entries ? (
+                        <>
+                          {" · "}
+                          <span className="text-red-300">{formatNumber(ingest.failed_entries)} failed</span>
+                        </>
+                      ) : null}
                     </td>
+                    <td className="px-3 py-3.5 text-xs text-zinc-500">{formatTimestamp(ingest.created_at)}</td>
                     <td className="px-5 py-3.5 sm:px-6">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Link
-                          href={`/documents/${encodeURIComponent(doc.doc_id)}`}
-                          className="btn btn-secondary px-3 py-1.5 text-xs"
-                        >
-                          View
-                          <IconChevronRight className="h-3.5 w-3.5" />
-                        </Link>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${doc.file_path}`}
-                          title="Delete document"
-                          className="btn-ghost rounded-lg p-2 hover:bg-rose-500/10 hover:text-rose-300"
-                          disabled={deletingDoc === doc.doc_id}
-                          onClick={() => void removeDoc(doc)}
-                        >
-                          <IconTrash className="h-4 w-4" />
-                        </button>
+                        {ingest.parsed_entries > ingest.chunked_entries ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary px-3 py-1.5 text-xs"
+                            onClick={() => void chunkIngest(ingest.id)}
+                            disabled={chunkingIngest === ingest.id || ingest.status === "chunking" || ingest.status === "parsing"}
+                          >
+                            {chunkingIngest === ingest.id ? (
+                              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-950/30 border-t-zinc-950" />
+                            ) : (
+                              <IconLayers className="h-3.5 w-3.5" />
+                            )}
+                            Chunk {formatNumber(ingest.parsed_entries - ingest.chunked_entries)}
+                          </button>
+                        ) : null}
+                        {ingest.kind === "zip" ? (
+                          <Link
+                            href={`/ingest/${encodeURIComponent(ingest.id)}`}
+                            className="btn btn-secondary px-3 py-1.5 text-xs"
+                          >
+                            View all
+                            <IconChevronRight className="h-3.5 w-3.5" />
+                          </Link>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -879,7 +905,7 @@ export function IngestView() {
                     </form>
                   ) : null}
 
-                  {uploadJob ? <UploadJobPanel job={uploadJob} /> : null}
+                  {uploadJob ? <UploadJobPanel job={uploadJob} onRefresh={refreshCurrentUploadJob} /> : null}
 
                   {showFileChunking ? (
                     <section className="card border-emerald-400/20 bg-emerald-400/[0.03] p-4 sm:p-5">
@@ -936,16 +962,6 @@ export function IngestView() {
   );
 }
 
-function SummaryCard({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <div className="card px-5 py-4">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{label}</p>
-      <p className="mt-1 text-xl font-semibold tracking-tight text-zinc-50">{value}</p>
-      <p className="mt-0.5 text-[11px] text-zinc-500">{hint}</p>
-    </div>
-  );
-}
-
 function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
@@ -959,20 +975,7 @@ const ENTRY_STYLE: Record<IngestEntry["status"], { label: string; stroke: string
   skipped: { label: "Skipped", stroke: "#fbbf24", fill: "rgba(251,191,36,0.12)", text: "#fde68a" },
 };
 
-function entryStyle(status: IngestEntry["status"]) {
-  return ENTRY_STYLE[status] ?? ENTRY_STYLE.pending;
-}
-
-function truncateLabel(value: string, max: number): string {
-  if (value.length <= max) return value;
-  const dot = value.lastIndexOf(".");
-  const ext = dot > 0 && value.length - dot <= 8 ? value.slice(dot) : "";
-  const base = ext ? value.slice(0, dot) : value;
-  const keep = Math.max(4, max - ext.length - 1);
-  return `${base.slice(0, keep)}…${ext}`;
-}
-
-function UploadJobPanel({ job }: { job: UploadJob }) {
+function UploadJobPanel({ job, onRefresh }: { job: UploadJob; onRefresh: () => void | Promise<void> }) {
   const entries = job.entries ?? [];
   const counts = { parsed: 0, passed: 0, failed: 0, skipped: 0, processing: 0, pending: 0 };
   for (const entry of entries) {
@@ -996,6 +999,10 @@ function UploadJobPanel({ job }: { job: UploadJob }) {
       : parsedReady
         ? "Parse complete"
         : "Chunking complete";
+  const showCanvas =
+    job.kind === "zip" ||
+    entries.length > 1 ||
+    entries.some((entry) => entry.kind === "zip" || (entry.relative_path || entry.file).includes("!"));
 
   return (
     <section className="card border-white/[0.08] p-5 sm:p-6" aria-live="polite">
@@ -1028,23 +1035,33 @@ function UploadJobPanel({ job }: { job: UploadJob }) {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
-          {(["parsed", "passed", "failed", "processing", "pending", "skipped"] as const).map((key) => (
-            <span key={key} className="chip">
-              <span
-                className="mr-1.5 inline-block h-2 w-2 rounded-full"
-                style={{ background: ENTRY_STYLE[key].stroke }}
-              />
-              {ENTRY_STYLE[key].label}
-              <span className="ml-1 font-mono text-zinc-200">{formatNumber(counts[key])}</span>
-            </span>
-          ))}
-        </div>
+        {showCanvas ? (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+            {(["parsed", "passed", "failed", "processing", "pending", "skipped"] as const).map((key) => (
+              <span key={key} className="chip">
+                <span
+                  className="mr-1.5 inline-block h-2 w-2 rounded-full"
+                  style={{ background: ENTRY_STYLE[key].stroke }}
+                />
+                {ENTRY_STYLE[key].label}
+                <span className="ml-1 font-mono text-zinc-200">{formatNumber(counts[key])}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
 
-      <div className="mt-5">
-        <EntryGraph filename={job.filename} entries={entries} />
-      </div>
+      {showCanvas ? (
+        <div className="mt-5">
+          <IngestCanvas
+            batchId={job.job_id}
+            batchName={job.filename}
+            entries={entries}
+            onRefresh={onRefresh}
+            compact
+          />
+        </div>
+      ) : null}
 
       {failedEntries.length > 0 ? (
         <div className="mt-4 space-y-2">
@@ -1091,135 +1108,6 @@ function UploadJobPanel({ job }: { job: UploadJob }) {
   );
 }
 
-function EntryGraph({ filename, entries }: { filename: string; entries: IngestEntry[] }) {
-  const items: IngestEntry[] =
-    entries.length > 0 ? entries : [{ file: filename, status: "pending" }];
-  const cols = items.length <= 6 ? 1 : items.length <= 12 ? 2 : items.length <= 24 ? 3 : 4;
-  const nodeW = 230;
-  const nodeH = 58;
-  const gapX = 22;
-  const gapY = 16;
-  const margin = 24;
-  const rootH = 44;
-  const rootGap = 56;
-  const rows = Math.ceil(items.length / cols);
-  const width = Math.max(420, margin * 2 + cols * nodeW + (cols - 1) * gapX);
-  const nodesTop = margin + rootH + rootGap;
-  const height = nodesTop + rows * (nodeH + gapY) + margin;
-  const rootX = width / 2;
-  const rootY = margin;
-  const rootW = Math.min(320, width - margin * 2);
-
-  const positions = items.map((item, i) => {
-    const row = Math.floor(i / cols);
-    const col = i % cols;
-    const colCount = Math.min(cols, items.length - row * cols);
-    const rowWidth = colCount * nodeW + (colCount - 1) * gapX;
-    const rowStart = (width - rowWidth) / 2;
-    return { item, x: rowStart + col * (nodeW + gapX), y: nodesTop + row * (nodeH + gapY) };
-  });
-
-  const prefix = `${filename}!`;
-  const kind = filename.toLowerCase().endsWith(".zip") ? "archive" : "file";
-
-  return (
-    <div className="max-h-[430px] overflow-auto rounded-xl border border-white/[0.07] bg-zinc-950/50 p-2">
-      <div className="mb-1 px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-        Parse / index flow canvas
-      </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label={`Upload status graph for ${filename}`}
-        className="h-auto w-full"
-        style={{ minWidth: cols >= 3 ? 720 : undefined }}
-      >
-        {positions.map(({ item, x, y }, i) => {
-          const style = entryStyle(item.status);
-          const x1 = rootX;
-          const y1 = rootY + rootH;
-          const x2 = x + nodeW / 2;
-          const y2 = y;
-          const midY = (y1 + y2) / 2;
-          return (
-            <path
-              key={`edge-${i}`}
-              d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
-              fill="none"
-              stroke={style.stroke}
-              strokeOpacity="0.4"
-              strokeWidth="1.4"
-              strokeDasharray={item.status === "pending" ? "4 4" : undefined}
-            />
-          );
-        })}
-
-        <g>
-          <rect
-            x={rootX - rootW / 2}
-            y={rootY}
-            width={rootW}
-            height={rootH}
-            rx={12}
-            fill="#18181b"
-            stroke="#3f3f46"
-          />
-          <text x={rootX} y={rootY + 18} textAnchor="middle" fill="#f4f4f5" fontSize="12" fontWeight="600">
-            {truncateLabel(filename, 34)}
-          </text>
-          <text x={rootX} y={rootY + 33} textAnchor="middle" fill="#71717a" fontSize="10">
-            {kind} · {formatNumber(items.length)} {items.length === 1 ? "entry" : "entries"}
-          </text>
-        </g>
-
-        {positions.map(({ item, x, y }, i) => {
-          const style = entryStyle(item.status);
-          const inner = item.file.startsWith(prefix) ? item.file.slice(prefix.length) : item.file;
-          const sub =
-            item.status === "passed" && item.chunks
-              ? `Passed · ${formatNumber(item.chunks)} chunks`
-              : item.status === "failed"
-                ? "Failed"
-                : item.status === "skipped"
-                  ? "Skipped"
-                  : style.label;
-          const tooltip = [
-            item.file,
-            style.label + (item.parser ? ` · parser: ${item.parser}` : ""),
-            item.error ? `error: ${item.error}` : "",
-            item.message ? item.message : "",
-          ]
-            .filter(Boolean)
-            .join("\n");
-          return (
-            <g key={`node-${i}`}>
-              <title>{tooltip}</title>
-              <rect
-                x={x}
-                y={y}
-                width={nodeW}
-                height={nodeH}
-                rx={12}
-                fill={style.fill}
-                stroke={style.stroke}
-                strokeWidth="1.5"
-                strokeDasharray={item.status === "pending" ? "5 4" : undefined}
-              />
-              <circle cx={x + 15} cy={y + nodeH / 2} r={4} fill={style.stroke} />
-              <text x={x + 27} y={y + 24} fill={style.text} fontSize="11.5" fontWeight="600">
-                {truncateLabel(inner, 28)}
-              </text>
-              <text x={x + 27} y={y + 41} fill={style.stroke} fontSize="10">
-                {sub}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
 function IngestSummary({ batch, onReset }: { batch: IngestBatchResult; onReset?: () => void }) {
   const results = batch.results;
   const errors = batch.errors ?? [];
@@ -1246,11 +1134,7 @@ function IngestSummary({ batch, onReset }: { batch: IngestBatchResult; onReset?:
         </div>
         {single ? (
           <div className="flex flex-wrap gap-2">
-            <Link href={`/documents/${encodeURIComponent(single.doc_id)}`} className="btn btn-primary">
-              View chunks
-              <IconChevronRight className="h-4 w-4" />
-            </Link>
-            <Link href={`/search?doc_id=${encodeURIComponent(single.doc_id)}`} className="btn btn-secondary">
+            <Link href={`/search?doc_id=${encodeURIComponent(single.doc_id)}`} className="btn btn-primary">
               <IconSearch className="h-4 w-4" />
               Retrieve
             </Link>
@@ -1303,13 +1187,6 @@ function IngestSummary({ batch, onReset }: { batch: IngestBatchResult; onReset?:
                 <span className="chip">{formatNumber(item.chunks)} chunks</span>
                 <span className="chip">{formatNumber(item.tokens)} tokens</span>
                 {item.parse_engine ? <span className="chip">{item.parse_engine}</span> : null}
-                <Link
-                  href={`/documents/${encodeURIComponent(item.doc_id)}`}
-                  className="btn btn-secondary px-3 py-1.5 text-xs"
-                >
-                  View
-                  <IconChevronRight className="h-3.5 w-3.5" />
-                </Link>
               </div>
             </li>
           ))}

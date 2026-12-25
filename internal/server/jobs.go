@@ -23,23 +23,29 @@ import (
 // (parsed entries are chunked and indexed). While a phase runs, entries move
 // from pending to processing to parsed/passed/failed/skipped.
 type uploadJobSnapshot struct {
-	JobID      string             `json:"job_id"`
-	ProjectID  string             `json:"project_id,omitempty"`
-	Filename   string             `json:"filename"`
-	Phase      string             `json:"phase"`  // parse | chunk
-	Status     string             `json:"status"` // pending | running | parsed | completed | failed
-	Entries    []rag.IngestEntry  `json:"entries"`
-	Results    []rag.IngestResult `json:"results,omitempty"`
-	Errors     []rag.IngestIssue  `json:"errors,omitempty"`
-	Skipped    []rag.IngestIssue  `json:"skipped,omitempty"`
-	Error      string             `json:"error,omitempty"`
-	DurationMS int64              `json:"duration_ms,omitempty"`
+	JobID        string             `json:"job_id"`
+	ProjectID    string             `json:"project_id,omitempty"`
+	Filename     string             `json:"filename"`
+	Kind         string             `json:"kind,omitempty"`
+	OriginalPath string             `json:"original_path,omitempty"`
+	Phase        string             `json:"phase"`  // parse | chunk
+	Status       string             `json:"status"` // pending | running | parsed | completed | failed
+	Entries      []rag.IngestEntry  `json:"entries"`
+	Results      []rag.IngestResult `json:"results,omitempty"`
+	Errors       []rag.IngestIssue  `json:"errors,omitempty"`
+	Skipped      []rag.IngestIssue  `json:"skipped,omitempty"`
+	Error        string             `json:"error,omitempty"`
+	DurationMS   int64              `json:"duration_ms,omitempty"`
+	CreatedAt    int64              `json:"created_at,omitempty"`
+	UpdatedAt    int64              `json:"updated_at,omitempty"`
 }
 
 type uploadJob struct {
 	id           string
 	projectID    string
 	filename     string
+	kind         string
+	originalPath string
 	phase        string
 	status       string
 	entries      []rag.IngestEntry
@@ -50,19 +56,27 @@ type uploadJob struct {
 	errors       []rag.IngestIssue
 	skipped      []rag.IngestIssue
 	errMsg       string
+	strategy     string
+	processOpts  string
+	chunkSize    int
+	chunkOverlap int
+	chunkOptions map[string]any
 	started      time.Time
 	finished     time.Time
+	createdAt    int64
+	updatedAt    int64
 }
 
 type uploadJobStore struct {
-	mu    sync.Mutex
-	jobs  map[string]*uploadJob
-	order []string
-	seq   uint64
+	mu     sync.Mutex
+	engine *rag.Engine
+	jobs   map[string]*uploadJob
+	order  []string
+	seq    uint64
 }
 
-func newUploadJobStore() *uploadJobStore {
-	return &uploadJobStore{jobs: make(map[string]*uploadJob)}
+func newUploadJobStore(engine *rag.Engine) *uploadJobStore {
+	return &uploadJobStore{engine: engine, jobs: make(map[string]*uploadJob)}
 }
 
 const maxRetainedUploadJobs = 100
@@ -71,20 +85,152 @@ func (s *uploadJobStore) create(filename, projectID string, entries []rag.Ingest
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	id := "upload_" + time.Now().Format("20060102150405") + "_" + itoa(s.seq)
+	now := time.Now()
+	id := "upload_" + now.Format("20060102150405") + "_" + itoa(s.seq)
+	kind := "file"
+	if strings.EqualFold(path.Ext(filename), ".zip") {
+		kind = "zip"
+	}
+	for i := range entries {
+		if entries[i].ID == "" {
+			entries[i].ID = rag.EntryIDForFile(entries[i].File)
+		}
+		if entries[i].Kind == "" {
+			entries[i].Kind = "file"
+		}
+	}
+	originalPath := ""
+	if s.engine != nil {
+		originalPath = s.engine.PreserveOriginalPath(projectID, filename)
+	}
 	job := &uploadJob{
-		id:        id,
-		projectID: projectID,
-		filename:  filename,
-		phase:     "parse",
-		status:    "pending",
-		entries:   append([]rag.IngestEntry(nil), entries...),
-		started:   time.Now(),
+		id:           id,
+		projectID:    projectID,
+		filename:     filename,
+		kind:         kind,
+		originalPath: originalPath,
+		phase:        "parse",
+		status:       "pending",
+		entries:      append([]rag.IngestEntry(nil), entries...),
+		started:      now,
+		createdAt:    now.Unix(),
+		updatedAt:    now.Unix(),
 	}
 	s.jobs[id] = job
 	s.order = append(s.order, id)
+	s.persistLocked(job, "uploaded", "")
 	s.pruneLocked()
 	return s.snapshotLocked(job)
+}
+
+func (s *uploadJobStore) persistLocked(job *uploadJob, stage, message string, entryID ...string) {
+	if s.engine == nil || job == nil {
+		return
+	}
+	ctx := context.Background()
+	now := time.Now()
+	job.updatedAt = now.Unix()
+	batch := &rag.IngestBatch{
+		ID:             job.id,
+		ProjectID:      job.projectID,
+		Name:           job.filename,
+		Filename:       job.filename,
+		Kind:           job.kind,
+		OriginalPath:   job.originalPath,
+		Phase:          job.phase,
+		Status:         persistedBatchStatus(job),
+		Error:          job.errMsg,
+		Strategy:       job.strategy,
+		ProcessOptions: job.processOpts,
+		ChunkTokenSize: job.chunkSize,
+		ChunkOverlap:   job.chunkOverlap,
+		ChunkOptions:   job.chunkOptions,
+		CreatedAt:      job.createdAt,
+		UpdatedAt:      now.Unix(),
+		TotalEntries:   len(job.entries),
+	}
+	if batch.Status == rag.IngestStatusPending && job.status == "running" {
+		if job.phase == "chunk" {
+			batch.Status = rag.IngestStatusChunking
+		} else {
+			batch.Status = rag.IngestStatusParsing
+		}
+	}
+	if job.createdAt == 0 {
+		batch.CreatedAt = now.Unix()
+	}
+	if !job.started.IsZero() {
+		batch.StartedAt = job.started.Unix()
+	}
+	if !job.finished.IsZero() {
+		batch.FinishedAt = job.finished.Unix()
+		batch.DurationMS = job.finished.Sub(job.started).Milliseconds()
+	}
+	rag.RecountIngestBatch(batch, job.entries)
+	if err := s.engine.CreateIngestBatch(ctx, batch); err != nil {
+		// CreateIngestBatch only fails on validation/serialization; try save for
+		// an existing row before logging.
+		if err2 := s.engine.SaveIngestBatch(ctx, batch); err2 != nil {
+			slog.Warn("persist ingest batch failed", "job_id", job.id, "error", err2)
+		}
+	}
+	if err := s.engine.SaveIngestEntries(ctx, job.projectID, job.id, job.entries); err != nil {
+		slog.Warn("persist ingest entries failed", "job_id", job.id, "error", err)
+	}
+	if stage != "" {
+		ev := rag.IngestEvent{
+			BatchID: job.id,
+			Stage:   stage,
+			Status:  batch.Status,
+			Message: message,
+		}
+		if len(entryID) > 0 {
+			ev.EntryID = entryID[0]
+		}
+		_ = s.engine.AppendIngestEvent(ctx, job.projectID, ev)
+	}
+}
+
+func persistedBatchStatus(job *uploadJob) string {
+	if job == nil {
+		return rag.IngestStatusPending
+	}
+	failed := 0
+	passed := 0
+	for _, en := range job.entries {
+		switch en.Status {
+		case rag.IngestEntryFailed:
+			failed++
+		case rag.IngestEntryPassed:
+			passed++
+		}
+	}
+	switch job.status {
+	case "pending":
+		return rag.IngestStatusPending
+	case "running":
+		if job.phase == "chunk" {
+			return rag.IngestStatusChunking
+		}
+		return rag.IngestStatusParsing
+	case "parsed":
+		if failed > 0 {
+			return rag.IngestStatusParsedWithErrors
+		}
+		return rag.IngestStatusParsed
+	case "completed":
+		if failed > 0 {
+			return rag.IngestStatusCompletedWithError
+		}
+		return rag.IngestStatusCompleted
+	case "failed":
+		return rag.IngestStatusFailed
+	default:
+		if passed > 0 {
+			return rag.IngestStatusCompleted
+		}
+		return rag.IngestStatusPending
+	}
 }
 
 func itoa(n uint64) string {
@@ -118,6 +264,7 @@ func (s *uploadJobStore) setRunning(id string) {
 	defer s.mu.Unlock()
 	if job := s.jobs[id]; job != nil {
 		job.status = "running"
+		s.persistLocked(job, "parse_started", "")
 	}
 }
 
@@ -133,10 +280,58 @@ func (s *uploadJobStore) updateEntry(id string, upd rag.IngestEntry) {
 	}
 	idx := entryIndex(job.entries, upd, true)
 	if idx < 0 {
+		if upd.ID == "" {
+			upd.ID = rag.EntryIDForFile(upd.File)
+		}
 		job.entries = append(job.entries, upd)
-		return
+	} else {
+		job.entries[idx] = mergeEntry(job.entries[idx], upd)
 	}
-	cur := job.entries[idx]
+	stage := ""
+	switch upd.Status {
+	case rag.IngestEntryParsed:
+		stage = "entry_parsed"
+	case rag.IngestEntryFailed:
+		stage = "entry_failed"
+	case rag.IngestEntrySkipped:
+		stage = "entry_skipped"
+	}
+	msg := upd.Error
+	if msg == "" {
+		msg = upd.Message
+	}
+	if stage != "" {
+		s.persistLocked(job, stage, msg, upd.ID)
+	} else {
+		s.persistLocked(job, "", "")
+	}
+}
+
+func mergeEntry(cur, upd rag.IngestEntry) rag.IngestEntry {
+	if upd.ID != "" {
+		cur.ID = upd.ID
+	}
+	if cur.ID == "" {
+		cur.ID = rag.EntryIDForFile(cur.File)
+	}
+	if upd.ParentID != "" {
+		cur.ParentID = upd.ParentID
+	}
+	if upd.File != "" {
+		cur.File = upd.File
+	}
+	if upd.Name != "" {
+		cur.Name = upd.Name
+	}
+	if upd.RelativePath != "" {
+		cur.RelativePath = upd.RelativePath
+	}
+	if upd.Kind != "" {
+		cur.Kind = upd.Kind
+	}
+	if upd.Depth != 0 {
+		cur.Depth = upd.Depth
+	}
 	cur.Status = upd.Status
 	if upd.Parser != "" {
 		cur.Parser = upd.Parser
@@ -150,6 +345,24 @@ func (s *uploadJobStore) updateEntry(id string, upd rag.IngestEntry) {
 	if upd.Tokens != 0 {
 		cur.Tokens = upd.Tokens
 	}
+	if upd.SizeBytes != 0 {
+		cur.SizeBytes = upd.SizeBytes
+	}
+	if upd.StoragePath != "" {
+		cur.StoragePath = upd.StoragePath
+	}
+	if upd.ExtractedPath != "" {
+		cur.ExtractedPath = upd.ExtractedPath
+	}
+	if upd.ReplacementPath != "" {
+		cur.ReplacementPath = upd.ReplacementPath
+	}
+	if upd.FailedPhase != "" {
+		cur.FailedPhase = upd.FailedPhase
+	}
+	if upd.Metadata != nil {
+		cur.Metadata = upd.Metadata
+	}
 	if upd.Error != "" {
 		cur.Error = upd.Error
 	}
@@ -159,8 +372,13 @@ func (s *uploadJobStore) updateEntry(id string, upd rag.IngestEntry) {
 	if upd.Status == rag.IngestEntryPassed {
 		cur.Error = ""
 		cur.Message = ""
+		cur.FailedPhase = ""
 	}
-	job.entries[idx] = cur
+	if upd.Status == rag.IngestEntryParsed {
+		cur.Error = ""
+		cur.FailedPhase = ""
+	}
+	return cur
 }
 
 // entryIndex picks the entry a status update belongs to. For updates that
@@ -222,6 +440,7 @@ func (s *uploadJobStore) finishParse(id string, batch *rag.ParseBatchResult, err
 		for _, issue := range batch.Errors {
 			s.applyFinalEntryLocked(job, rag.IngestEntry{
 				File: issue.File, Status: rag.IngestEntryFailed, Error: issue.Message,
+				FailedPhase: "parse",
 			})
 		}
 		for _, issue := range batch.Skipped {
@@ -237,8 +456,10 @@ func (s *uploadJobStore) finishParse(id string, batch *rag.ParseBatchResult, err
 			if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
 				job.entries[i].Status = rag.IngestEntryFailed
 				job.entries[i].Error = err.Error()
+				job.entries[i].FailedPhase = "parse"
 			}
 		}
+		s.persistLocked(job, "parse_failed", err.Error())
 		s.pruneLocked()
 		return
 	}
@@ -251,8 +472,10 @@ func (s *uploadJobStore) finishParse(id string, batch *rag.ParseBatchResult, err
 			if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
 				job.entries[i].Status = rag.IngestEntryFailed
 				job.entries[i].Error = job.errMsg
+				job.entries[i].FailedPhase = "parse"
 			}
 		}
+		s.persistLocked(job, "parse_failed", job.errMsg)
 		s.pruneLocked()
 		return
 	}
@@ -262,15 +485,17 @@ func (s *uploadJobStore) finishParse(id string, batch *rag.ParseBatchResult, err
 		if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
 			job.entries[i].Status = rag.IngestEntryFailed
 			job.entries[i].Error = "entry was not processed"
+			job.entries[i].FailedPhase = "parse"
 		}
 	}
+	s.persistLocked(job, "parse_complete", "")
 	s.pruneLocked()
 }
 
 // beginChunk atomically moves a parsed job into the chunking phase. It returns
 // the parsed documents to index and an HTTP status code when the job cannot be
 // chunked.
-func (s *uploadJobStore) beginChunk(id string) ([]rag.ParsedDocument, int, error) {
+func (s *uploadJobStore) beginChunk(id string, opts rag.IngestOptions) ([]rag.ParsedDocument, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	job := s.jobs[id]
@@ -286,6 +511,17 @@ func (s *uploadJobStore) beginChunk(id string) ([]rag.ParsedDocument, int, error
 	job.phase = "chunk"
 	job.status = "running"
 	job.errMsg = ""
+	job.strategy = opts.Strategy
+	job.processOpts = opts.ProcessOptions
+	job.chunkOverlap = 0
+	if opts.ChunkOverlap != nil {
+		job.chunkOverlap = *opts.ChunkOverlap
+	}
+	job.chunkSize = 0
+	if opts.ChunkTokenSize != nil {
+		job.chunkSize = *opts.ChunkTokenSize
+	}
+	job.chunkOptions = opts.ChunkOptions
 	job.results = nil
 	job.errors = append([]rag.IngestIssue(nil), job.parseErrors...)
 	job.skipped = append([]rag.IngestIssue(nil), job.parseSkipped...)
@@ -302,8 +538,10 @@ func (s *uploadJobStore) beginChunk(id string) ([]rag.ParsedDocument, int, error
 			job.entries[i].Tokens = 0
 			job.entries[i].Error = ""
 			job.entries[i].Message = ""
+			job.entries[i].FailedPhase = ""
 		}
 	}
+	s.persistLocked(job, "chunk_started", "")
 	return append([]rag.ParsedDocument(nil), job.parsed...), http.StatusAccepted, nil
 }
 
@@ -332,6 +570,7 @@ func (s *uploadJobStore) finishChunk(id string, batch *rag.IngestBatchResult, er
 		for _, issue := range batch.Errors {
 			s.applyFinalEntryLocked(job, rag.IngestEntry{
 				File: issue.File, Status: rag.IngestEntryFailed, Error: issue.Message,
+				FailedPhase: "chunk",
 			})
 		}
 		for _, issue := range batch.Skipped {
@@ -347,8 +586,10 @@ func (s *uploadJobStore) finishChunk(id string, batch *rag.IngestBatchResult, er
 			if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
 				job.entries[i].Status = rag.IngestEntryFailed
 				job.entries[i].Error = err.Error()
+				job.entries[i].FailedPhase = "chunk"
 			}
 		}
+		s.persistLocked(job, "chunk_failed", err.Error())
 		s.pruneLocked()
 		return
 	}
@@ -358,8 +599,10 @@ func (s *uploadJobStore) finishChunk(id string, batch *rag.IngestBatchResult, er
 		if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
 			job.entries[i].Status = rag.IngestEntryFailed
 			job.entries[i].Error = "entry was not processed"
+			job.entries[i].FailedPhase = "chunk"
 		}
 	}
+	s.persistLocked(job, "chunk_complete", "")
 	s.pruneLocked()
 }
 
@@ -395,34 +638,13 @@ func (s *uploadJobStore) applyFinalEntryLocked(job *uploadJob, upd rag.IngestEnt
 		}
 	}
 	if idx < 0 {
+		if upd.ID == "" {
+			upd.ID = rag.EntryIDForFile(upd.File)
+		}
 		job.entries = append(job.entries, upd)
 		return
 	}
-	cur := job.entries[idx]
-	cur.Status = upd.Status
-	if upd.Parser != "" {
-		cur.Parser = upd.Parser
-	}
-	if upd.DocID != "" {
-		cur.DocID = upd.DocID
-	}
-	if upd.Chunks != 0 {
-		cur.Chunks = upd.Chunks
-	}
-	if upd.Tokens != 0 {
-		cur.Tokens = upd.Tokens
-	}
-	if upd.Error != "" {
-		cur.Error = upd.Error
-	}
-	if upd.Message != "" {
-		cur.Message = upd.Message
-	}
-	if upd.Status == rag.IngestEntryPassed {
-		cur.Error = ""
-		cur.Message = ""
-	}
-	job.entries[idx] = cur
+	job.entries[idx] = mergeEntry(job.entries[idx], upd)
 }
 
 func (s *uploadJobStore) snapshot(id string) (uploadJobSnapshot, bool) {
@@ -437,16 +659,20 @@ func (s *uploadJobStore) snapshot(id string) (uploadJobSnapshot, bool) {
 
 func (s *uploadJobStore) snapshotLocked(job *uploadJob) uploadJobSnapshot {
 	snap := uploadJobSnapshot{
-		JobID:     job.id,
-		ProjectID: job.projectID,
-		Filename:  job.filename,
-		Phase:     job.phase,
-		Status:    job.status,
-		Entries:   append([]rag.IngestEntry(nil), job.entries...),
-		Results:   append([]rag.IngestResult(nil), job.results...),
-		Errors:    append([]rag.IngestIssue(nil), job.errors...),
-		Skipped:   append([]rag.IngestIssue(nil), job.skipped...),
-		Error:     job.errMsg,
+		JobID:        job.id,
+		ProjectID:    job.projectID,
+		Filename:     job.filename,
+		Kind:         job.kind,
+		OriginalPath: job.originalPath,
+		Phase:        job.phase,
+		Status:       job.status,
+		Entries:      append([]rag.IngestEntry(nil), job.entries...),
+		Results:      append([]rag.IngestResult(nil), job.results...),
+		Errors:       append([]rag.IngestIssue(nil), job.errors...),
+		Skipped:      append([]rag.IngestIssue(nil), job.skipped...),
+		Error:        job.errMsg,
+		CreatedAt:    job.createdAt,
+		UpdatedAt:    job.updatedAt,
 	}
 	if !job.finished.IsZero() {
 		snap.DurationMS = job.finished.Sub(job.started).Milliseconds()
@@ -454,12 +680,299 @@ func (s *uploadJobStore) snapshotLocked(job *uploadJob) uploadJobSnapshot {
 	return snap
 }
 
+// legacyJobStatus maps persisted batch statuses to the legacy upload job
+// statuses expected by existing endpoints/tests.
+func legacyJobStatus(status string) string {
+	switch status {
+	case rag.IngestStatusPending:
+		return "pending"
+	case rag.IngestStatusParsing, rag.IngestStatusChunking:
+		return "running"
+	case rag.IngestStatusParsed, rag.IngestStatusParsedWithErrors:
+		return "parsed"
+	case rag.IngestStatusCompleted, rag.IngestStatusCompletedWithError:
+		return "completed"
+	case rag.IngestStatusFailed:
+		return "failed"
+	default:
+		return "parsed"
+	}
+}
+
+func snapshotFromDetail(detail *rag.IngestDetail) uploadJobSnapshot {
+	if detail == nil {
+		return uploadJobSnapshot{}
+	}
+	snap := uploadJobSnapshot{
+		JobID:        detail.ID,
+		ProjectID:    detail.ProjectID,
+		Filename:     detail.Name,
+		Kind:         detail.Kind,
+		OriginalPath: detail.OriginalPath,
+		Phase:        detail.Phase,
+		Status:       legacyJobStatus(detail.Status),
+		Entries:      append([]rag.IngestEntry(nil), detail.Entries...),
+		Error:        detail.Error,
+		CreatedAt:    detail.CreatedAt,
+		UpdatedAt:    detail.UpdatedAt,
+		DurationMS:   detail.DurationMS,
+	}
+	for _, en := range detail.Entries {
+		switch en.Status {
+		case rag.IngestEntryFailed:
+			snap.Errors = append(snap.Errors, rag.IngestIssue{File: en.File, Message: en.Error})
+		case rag.IngestEntrySkipped:
+			snap.Skipped = append(snap.Skipped, rag.IngestIssue{File: en.File, Message: en.Message})
+		case rag.IngestEntryPassed:
+			snap.Results = append(snap.Results, rag.IngestResult{
+				ProjectID:     detail.ProjectID,
+				DocID:         en.DocID,
+				FilePath:      en.File,
+				Status:        "processed",
+				Chunks:        en.Chunks,
+				Tokens:        en.Tokens,
+				ParseEngine:   en.Parser,
+				ExtractedPath: en.ExtractedPath,
+			})
+		}
+	}
+	return snap
+}
+
+// adopt loads a persisted batch into the in-memory job cache so a chunk or
+// replacement requested after a server restart can continue working.
+func (s *uploadJobStore) adopt(detail *rag.IngestDetail) uploadJobSnapshot {
+	if detail == nil {
+		return uploadJobSnapshot{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing := s.jobs[detail.ID]; existing != nil {
+		return s.snapshotLocked(existing)
+	}
+	now := time.Now()
+	started := now
+	if detail.CreatedAt > 0 {
+		started = time.Unix(detail.CreatedAt, 0)
+	}
+	job := &uploadJob{
+		id:           detail.ID,
+		projectID:    detail.ProjectID,
+		filename:     detail.Name,
+		kind:         detail.Kind,
+		originalPath: detail.OriginalPath,
+		phase:        detail.Phase,
+		status:       legacyJobStatus(detail.Status),
+		entries:      append([]rag.IngestEntry(nil), detail.Entries...),
+		started:      started,
+		createdAt:    detail.CreatedAt,
+		updatedAt:    detail.UpdatedAt,
+		strategy:     detail.Strategy,
+		processOpts:  detail.ProcessOptions,
+		chunkSize:    detail.ChunkTokenSize,
+		chunkOverlap: detail.ChunkOverlap,
+		chunkOptions: detail.ChunkOptions,
+	}
+	if detail.Status == rag.IngestStatusCompleted || detail.Status == rag.IngestStatusCompletedWithError {
+		job.finished = now
+	}
+	for _, en := range detail.Entries {
+		switch en.Status {
+		case rag.IngestEntryFailed:
+			job.parseErrors = append(job.parseErrors, rag.IngestIssue{File: en.File, Message: en.Error})
+		case rag.IngestEntrySkipped:
+			job.parseSkipped = append(job.parseSkipped, rag.IngestIssue{File: en.File, Message: en.Message})
+		case rag.IngestEntryParsed:
+			if en.DocID != "" && en.ExtractedPath != "" {
+				job.parsed = append(job.parsed, rag.ParsedDocument{
+					ProjectID:  detail.ProjectID,
+					File:       en.File,
+					DocID:      en.DocID,
+					Parser:     en.Parser,
+					BlocksPath: filepath.Join(en.ExtractedPath, "parsed", "blocks.jsonl"),
+				})
+			}
+		}
+	}
+	job.errors = append([]rag.IngestIssue(nil), job.parseErrors...)
+	job.skipped = append([]rag.IngestIssue(nil), job.parseSkipped...)
+	s.jobs[job.id] = job
+	s.order = append(s.order, job.id)
+	return s.snapshotLocked(job)
+}
+
+// refreshFromDetail updates the in-memory cache after an external persistent
+// update (for example a surgical replacement performed by the engine).
+func (s *uploadJobStore) refreshFromDetail(detail *rag.IngestDetail) {
+	if detail == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.jobs[detail.ID]
+	if job == nil {
+		return
+	}
+	job.entries = append([]rag.IngestEntry(nil), detail.Entries...)
+	job.phase = detail.Phase
+	job.status = legacyJobStatus(detail.Status)
+	job.errMsg = detail.Error
+	job.updatedAt = detail.UpdatedAt
+	job.parsed = job.parsed[:0]
+	job.parseErrors = nil
+	job.parseSkipped = nil
+	for _, en := range detail.Entries {
+		switch en.Status {
+		case rag.IngestEntryFailed:
+			job.parseErrors = append(job.parseErrors, rag.IngestIssue{File: en.File, Message: en.Error})
+		case rag.IngestEntrySkipped:
+			job.parseSkipped = append(job.parseSkipped, rag.IngestIssue{File: en.File, Message: en.Message})
+		case rag.IngestEntryParsed:
+			if en.DocID != "" && en.ExtractedPath != "" {
+				job.parsed = append(job.parsed, rag.ParsedDocument{
+					ProjectID:  detail.ProjectID,
+					File:       en.File,
+					DocID:      en.DocID,
+					Parser:     en.Parser,
+					BlocksPath: filepath.Join(en.ExtractedPath, "parsed", "blocks.jsonl"),
+				})
+			}
+		}
+	}
+}
+
+func newIngestBatchID(prefix string) string {
+	now := time.Now()
+	return prefix + "_" + now.Format("20060102150405") + "_" + itoa(uint64(now.UnixNano()%1_000_000))
+}
+
+func traceEntryFromLabel(label, displayName, origPath, status, parser, docID string, chunks, tokens int, errMsg, extracted string) rag.IngestEntry {
+	rel := label
+	if strings.HasPrefix(label, displayName+"!") {
+		rel = strings.TrimPrefix(label, displayName+"!")
+	}
+	leaf := rel
+	if idx := strings.LastIndex(leaf, "!"); idx >= 0 {
+		leaf = leaf[idx+1:]
+	}
+	leaf = path.Base(strings.ReplaceAll(leaf, "\\", "/"))
+	storage := origPath
+	if strings.Contains(label, "!") {
+		storage = origPath + "!" + rel
+	}
+	return rag.IngestEntry{
+		ID:            rag.EntryIDForFile(label),
+		File:          label,
+		Name:          leaf,
+		RelativePath:  rel,
+		Kind:          "file",
+		Depth:         strings.Count(label, "!"),
+		Status:        status,
+		Parser:        parser,
+		DocID:         docID,
+		Chunks:        chunks,
+		Tokens:        tokens,
+		Error:         errMsg,
+		StoragePath:   storage,
+		ExtractedPath: extracted,
+	}
+}
+
+// persistSyncIngest records a synchronous upload/text ingest in the trace
+// store so every ingest is visible in the ingest history and detail canvas.
+func persistSyncIngest(engine *rag.Engine, projectID, displayName, kind string, res *rag.IngestBatchResult, opts rag.IngestOptions, dur time.Duration) string {
+	if engine == nil {
+		return ""
+	}
+	ctx := context.Background()
+	normProject := rag.NormalizeProjectID(projectID)
+	batchID := newIngestBatchID("ing")
+	now := time.Now()
+	origPath := ""
+	if kind != "text" {
+		origPath = engine.PreserveOriginalPath(normProject, displayName)
+	}
+	entries := make([]rag.IngestEntry, 0, len(res.Results)+len(res.Errors)+len(res.Skipped))
+	for _, item := range res.Results {
+		en := traceEntryFromLabel(item.FilePath, displayName, origPath, rag.IngestEntryPassed, item.ParseEngine, item.DocID, item.Chunks, item.Tokens, "", item.ExtractedPath)
+		if strings.HasPrefix(item.FilePath, displayName+"!") {
+			en.Kind = "file"
+		}
+		entries = append(entries, en)
+	}
+	for _, issue := range res.Errors {
+		en := traceEntryFromLabel(issue.File, displayName, origPath, rag.IngestEntryFailed, "", "", 0, 0, issue.Message, "")
+		en.FailedPhase = "parse"
+		entries = append(entries, en)
+	}
+	for _, issue := range res.Skipped {
+		en := traceEntryFromLabel(issue.File, displayName, origPath, rag.IngestEntrySkipped, "", "", 0, 0, "", "")
+		en.Message = issue.Message
+		entries = append(entries, en)
+	}
+	status := rag.IngestStatusCompleted
+	if len(res.Results) == 0 {
+		status = rag.IngestStatusFailed
+	} else if len(res.Errors) > 0 {
+		status = rag.IngestStatusCompletedWithError
+	}
+	batch := &rag.IngestBatch{
+		ID:             batchID,
+		ProjectID:      normProject,
+		Name:           displayName,
+		Filename:       displayName,
+		Kind:           kind,
+		OriginalPath:   origPath,
+		Phase:          "chunk",
+		Status:         status,
+		Strategy:       opts.Strategy,
+		ProcessOptions: opts.ProcessOptions,
+		ChunkOptions:   opts.ChunkOptions,
+		CreatedAt:      now.Unix(),
+		UpdatedAt:      now.Unix(),
+		StartedAt:      now.Unix(),
+		FinishedAt:     now.Unix(),
+		DurationMS:     dur.Milliseconds(),
+	}
+	if opts.ChunkTokenSize != nil {
+		batch.ChunkTokenSize = *opts.ChunkTokenSize
+	}
+	if opts.ChunkOverlap != nil {
+		batch.ChunkOverlap = *opts.ChunkOverlap
+	}
+	rag.RecountIngestBatch(batch, entries)
+	if err := engine.CreateIngestBatch(ctx, batch); err != nil {
+		slog.Warn("persist sync ingest batch failed", "batch_id", batchID, "error", err)
+		return batchID
+	}
+	if err := engine.SaveIngestEntries(ctx, normProject, batchID, entries); err != nil {
+		slog.Warn("persist sync ingest entries failed", "batch_id", batchID, "error", err)
+	}
+	_ = engine.AppendIngestEvent(ctx, normProject, rag.IngestEvent{
+		BatchID: batchID, Stage: "uploaded", Status: status,
+	})
+	_ = engine.AppendIngestEvent(ctx, normProject, rag.IngestEvent{
+		BatchID: batchID, Stage: "chunk_complete", Status: status,
+		Message: res.IngestID,
+	})
+	res.IngestID = batchID
+	return batchID
+}
+
 // planUploadEntries lists top-level archive entries so the UI can render
 // pending nodes before processing starts. Nested archives are expanded live.
 func planUploadEntries(srcPath, displayName string) []rag.IngestEntry {
+	rootEntry := rag.IngestEntry{
+		ID:           rag.EntryIDForFile(displayName),
+		File:         displayName,
+		Name:         displayName,
+		RelativePath: displayName,
+		Kind:         "file",
+		Status:       rag.IngestEntryPending,
+	}
 	zr, err := zip.OpenReader(srcPath)
 	if err != nil {
-		return []rag.IngestEntry{{File: displayName, Status: rag.IngestEntryPending}}
+		return []rag.IngestEntry{rootEntry}
 	}
 	defer zr.Close()
 	entries := make([]rag.IngestEntry, 0, len(zr.File))
@@ -477,13 +990,19 @@ func planUploadEntries(srcPath, displayName string) []rag.IngestEntry {
 			// Nested entries are discovered while the archive is parsed.
 			continue
 		}
+		file := displayName + "!" + clean
 		entries = append(entries, rag.IngestEntry{
-			File:   displayName + "!" + clean,
-			Status: rag.IngestEntryPending,
+			ID:           rag.EntryIDForFile(file),
+			File:         file,
+			Name:         path.Base(clean),
+			RelativePath: clean,
+			Kind:         "file",
+			Depth:        1,
+			Status:       rag.IngestEntryPending,
 		})
 	}
 	if !sawFile {
-		return []rag.IngestEntry{{File: displayName, Status: rag.IngestEntryPending}}
+		return []rag.IngestEntry{rootEntry}
 	}
 	return entries
 }

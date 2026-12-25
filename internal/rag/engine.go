@@ -37,20 +37,21 @@ var ErrNotFound = errors.New("rag: document not found")
 // Engine is the document service: parsing, chunking, embedding, storage and
 // retrieval share one set of stores and configuration.
 type Engine struct {
-	cfg        Config
-	parserCfg  parser.Config
-	registry   *parser.Registry
-	kv         chunking.KVStore
-	vector     chunking.VectorStore
-	embedder   chunking.Embedder
-	tokenizer  chunking.Tokenizer
-	pipeline   *chunking.Pipeline
-	retriever  *retrieval.Retriever
-	chat       *llm.Client
-	legacyConv ingest.LegacyConverter
-	outputDir  string
-	started    time.Time
-	closers    []func()
+	cfg         Config
+	parserCfg   parser.Config
+	registry    *parser.Registry
+	kv          chunking.KVStore
+	vector      chunking.VectorStore
+	embedder    chunking.Embedder
+	tokenizer   chunking.Tokenizer
+	pipeline    *chunking.Pipeline
+	retriever   *retrieval.Retriever
+	chat        *llm.Client
+	legacyConv  ingest.LegacyConverter
+	outputDir   string
+	originalDir string
+	started     time.Time
+	closers     []func()
 
 	defaultRouting parser.RoutingConfig
 	routingMu      sync.Mutex
@@ -70,15 +71,30 @@ const (
 )
 
 // IngestEntry is the status of one file or archive entry during ingestion.
+// ID and the trace fields are persisted in the ingest trace store.
 type IngestEntry struct {
-	File    string `json:"file"`
-	Status  string `json:"status"`
-	Parser  string `json:"parser,omitempty"`
-	DocID   string `json:"doc_id,omitempty"`
-	Chunks  int    `json:"chunks,omitempty"`
-	Tokens  int    `json:"tokens,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Message string `json:"message,omitempty"`
+	ID              string         `json:"id,omitempty"`
+	ParentID        string         `json:"parent_id,omitempty"`
+	File            string         `json:"file"`
+	Name            string         `json:"name,omitempty"`
+	RelativePath    string         `json:"relative_path,omitempty"`
+	Kind            string         `json:"kind,omitempty"`
+	Depth           int            `json:"depth,omitempty"`
+	Status          string         `json:"status"`
+	Parser          string         `json:"parser,omitempty"`
+	DocID           string         `json:"doc_id,omitempty"`
+	Chunks          int            `json:"chunks,omitempty"`
+	Tokens          int            `json:"tokens,omitempty"`
+	Error           string         `json:"error,omitempty"`
+	Message         string         `json:"message,omitempty"`
+	StoragePath     string         `json:"storage_path,omitempty"`
+	ExtractedPath   string         `json:"extracted_path,omitempty"`
+	ReplacementPath string         `json:"replacement_path,omitempty"`
+	SizeBytes       int64          `json:"size_bytes,omitempty"`
+	FailedPhase     string         `json:"failed_phase,omitempty"`
+	Metadata        map[string]any `json:"metadata,omitempty"`
+	CreatedAt       int64          `json:"created_at,omitempty"`
+	UpdatedAt       int64          `json:"updated_at,omitempty"`
 }
 
 // IngestOptions are the per-document ingestion settings. Strategy and process
@@ -92,6 +108,10 @@ type IngestOptions struct {
 	ChunkTokenSize *int           `json:"chunk_token_size,omitempty"`
 	ChunkOverlap   *int           `json:"chunk_overlap_token_size,omitempty"`
 	ChunkOptions   map[string]any `json:"chunk_options,omitempty"`
+	// OutputRelPath and SourceLabel are internal replacement overrides.
+	OutputRelPath string `json:"-"`
+	SourceLabel   string `json:"-"`
+	SkipOriginal  bool   `json:"-"`
 	// OnEntry, when set, receives per-entry progress updates (pending entries
 	// are planned by the caller; processing/passed/failed/skipped come from here).
 	OnEntry func(IngestEntry) `json:"-"`
@@ -99,19 +119,21 @@ type IngestOptions struct {
 
 // IngestResult summarizes a completed ingestion.
 type IngestResult struct {
-	ProjectID   string             `json:"project_id,omitempty"`
-	DocID       string             `json:"doc_id"`
-	FilePath    string             `json:"file_path"`
-	Status      chunking.DocStatus `json:"status"`
-	Chunks      int                `json:"chunks"`
-	Tokens      int                `json:"tokens"`
-	ChunkMethod string             `json:"chunk_method"`
-	ChunkOpts   string             `json:"chunk_opts,omitempty"`
-	MMChunks    int                `json:"mm_chunks,omitempty"`
-	ParseEngine string             `json:"parse_engine,omitempty"`
-	ParseFormat string             `json:"parse_format,omitempty"`
-	SidecarPath string             `json:"sidecar_path,omitempty"`
-	DurationMS  int64              `json:"duration_ms"`
+	ProjectID     string             `json:"project_id,omitempty"`
+	DocID         string             `json:"doc_id"`
+	FilePath      string             `json:"file_path"`
+	Status        chunking.DocStatus `json:"status"`
+	Chunks        int                `json:"chunks"`
+	Tokens        int                `json:"tokens"`
+	ChunkMethod   string             `json:"chunk_method"`
+	ChunkOpts     string             `json:"chunk_opts,omitempty"`
+	MMChunks      int                `json:"mm_chunks,omitempty"`
+	ParseEngine   string             `json:"parse_engine,omitempty"`
+	ParseFormat   string             `json:"parse_format,omitempty"`
+	SidecarPath   string             `json:"sidecar_path,omitempty"`
+	ExtractedPath string             `json:"extracted_path,omitempty"`
+	DurationMS    int64              `json:"duration_ms"`
+	IngestID      string             `json:"ingest_id,omitempty"`
 }
 
 // IngestIssue reports an archive entry or file that was not ingested.
@@ -123,9 +145,10 @@ type IngestIssue struct {
 // IngestBatchResult summarizes an upload that may expand into multiple
 // documents (for example a zip archive).
 type IngestBatchResult struct {
-	Results []IngestResult `json:"results"`
-	Errors  []IngestIssue  `json:"errors,omitempty"`
-	Skipped []IngestIssue  `json:"skipped,omitempty"`
+	Results  []IngestResult `json:"results"`
+	Errors   []IngestIssue  `json:"errors,omitempty"`
+	Skipped  []IngestIssue  `json:"skipped,omitempty"`
+	IngestID string         `json:"ingest_id,omitempty"`
 }
 
 // ParsedDocument is a parsed archive entry or file whose LightRAG sidecar is
@@ -208,6 +231,7 @@ type Info struct {
 	KeywordWeight           float64  `json:"keyword_weight"`
 	TokenBudget             int      `json:"token_budget"`
 	OutputDir               string   `json:"output_dir"`
+	OriginalsDir            string   `json:"originals_dir"`
 	SupportedStrategies     []string `json:"supported_strategies"`
 	SupportedModes          []string `json:"supported_modes"`
 	SupportedProcessOptions []string `json:"supported_process_options"`
@@ -350,6 +374,16 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		return nil, fmt.Errorf("rag: create output dir: %w", err)
 	}
 	e.outputDir = outAbs
+	origAbs, err := filepath.Abs(cfg.Ingest.OriginalDir)
+	if err != nil {
+		e.Close()
+		return nil, err
+	}
+	if err := os.MkdirAll(origAbs, 0o755); err != nil {
+		e.Close()
+		return nil, fmt.Errorf("rag: create originals dir: %w", err)
+	}
+	e.originalDir = origAbs
 	return e, nil
 }
 
@@ -401,6 +435,7 @@ func (e *Engine) Info() Info {
 		KeywordWeight:           e.cfg.Retrieval.KeywordWeight,
 		TokenBudget:             e.cfg.Retrieval.TokenBudget,
 		OutputDir:               e.outputDir,
+		OriginalsDir:            e.originalDir,
 		SupportedStrategies:     []string{"F", "R", "V", "P", "C"},
 		SupportedModes:          []string{"hybrid", "keyword", "vector"},
 		SupportedProcessOptions: []string{"i", "t", "e", "!"},
@@ -616,6 +651,15 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 	}
 	opts.ProjectID = projectID
 
+	// Preserve the original upload before parsing so it remains available even
+	// if parsing fails, and parse through the preserved path so metadata points
+	// at a persistent file instead of a temporary upload workspace.
+	if !opts.SkipOriginal {
+		srcPath, err = e.preserveOriginal(projectID, srcPath, displayName)
+		if err != nil {
+			return nil, fmt.Errorf("rag: preserve original: %w", err)
+		}
+	}
 	srcAbs, err := filepath.Abs(srcPath)
 	if err != nil {
 		srcAbs = filepath.Clean(srcPath)
@@ -665,13 +709,20 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 		ProjectID:       projectID,
 		Routing:         &routingCfg,
 		LegacyConverter: e.legacyConv,
+		OutputRelPath:   opts.OutputRelPath,
+		SourceLabel:     opts.SourceLabel,
 		OnStart: func(file string) {
 			label := uploadLabel(file, srcPath, srcAbs, displayName)
-			emit(IngestEntry{File: label, Status: IngestEntryProcessing})
+			entry := makeTraceEntry(label, displayName, srcPath, "", "", IngestEntryProcessing, "", "")
+			emit(entry)
 		},
 		OnResult: func(r ingest.Result) {
 			label := uploadLabel(r.File, srcPath, srcAbs, displayName)
 			errMsg := uploadErrorMessage(r.Err, srcPath, srcAbs, displayName)
+			extracted := r.OutputDir
+			if extracted == "" && r.SidecarPath != "" {
+				extracted = filepath.Dir(r.SidecarPath)
+			}
 			attrs := []any{
 				"file", label,
 				"parser", r.Parser,
@@ -680,21 +731,21 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 			switch {
 			case r.Err != nil:
 				slog.Warn("parse entry failed", append(attrs, "error", errMsg)...)
-				emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: errMsg})
+				entry := makeTraceEntry(label, displayName, srcPath, extracted, r.Parser, IngestEntryFailed, "", "")
+				entry.Error = errMsg
+				entry.FailedPhase = "parse"
+				emit(entry)
 			case r.DuplicateOf != "":
 				dup := uploadLabel(r.DuplicateOf, srcPath, srcAbs, displayName)
 				msg := "duplicate content of " + dup
 				slog.Info("parse entry skipped", append(attrs, "reason", msg)...)
-				emit(IngestEntry{File: label, Status: IngestEntrySkipped, Message: msg})
+				entry := makeTraceEntry(label, displayName, srcPath, extracted, r.Parser, IngestEntrySkipped, "", "")
+				entry.Message = msg
+				emit(entry)
 			default:
 				slog.Info("parse entry parsed", append(attrs, "blocks", r.Blocks, "chars", r.CharCount)...)
-				emit(IngestEntry{
-					File:    label,
-					Status:  IngestEntryParsed,
-					Parser:  r.Parser,
-					DocID:   r.DocID,
-					Message: "parsed; ready to chunk",
-				})
+				entry := makeTraceEntry(label, displayName, srcPath, extracted, r.Parser, IngestEntryParsed, r.DocID, "parsed; ready to chunk")
+				emit(entry)
 			}
 		},
 	})
@@ -928,23 +979,26 @@ func ingestResultFrom(docID, filePath, projectID string, res *chunking.ProcessRe
 		tokens += ch.Tokens
 	}
 	sidecarPath := ""
+	extractedPath := ""
 	if blocksPath != "" {
 		sidecarPath = filepath.Dir(blocksPath)
+		extractedPath = filepath.Dir(sidecarPath)
 	}
 	return &IngestResult{
-		ProjectID:   projectID,
-		DocID:       docID,
-		FilePath:    filePath,
-		Status:      res.Status.Status,
-		Chunks:      len(res.Chunks),
-		Tokens:      tokens,
-		ChunkMethod: res.ChunkMethod,
-		ChunkOpts:   res.ChunkOpts,
-		MMChunks:    res.MMChunks,
-		ParseEngine: parseEngine,
-		ParseFormat: parseFormat,
-		SidecarPath: sidecarPath,
-		DurationMS:  dur.Milliseconds(),
+		ProjectID:     projectID,
+		DocID:         docID,
+		FilePath:      filePath,
+		Status:        res.Status.Status,
+		Chunks:        len(res.Chunks),
+		Tokens:        tokens,
+		ChunkMethod:   res.ChunkMethod,
+		ChunkOpts:     res.ChunkOpts,
+		MMChunks:      res.MMChunks,
+		ParseEngine:   parseEngine,
+		ParseFormat:   parseFormat,
+		SidecarPath:   sidecarPath,
+		ExtractedPath: extractedPath,
+		DurationMS:    dur.Milliseconds(),
 	}
 }
 

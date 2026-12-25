@@ -40,6 +40,114 @@ func expandArchiveFiles(files []fileEntry, workspace string) ([]fileEntry, []exp
 	return out, errs
 }
 
+// archiveOutputRel returns the relative output directory for an archive
+// entry, mirroring the original archive/folder layout. For example an entry
+// "2025/reports/q3.pdf" from "bundle.zip" maps to
+// "bundle/2025/reports/q3.pdf". Top-level (non-archive) inputs return "".
+func archiveOutputRel(f fileEntry) string {
+	if strings.TrimSpace(f.archiveEntry) == "" {
+		return ""
+	}
+	root := archiveRootPath(f.archive)
+	entry := sanitizeArchivePath(f.archiveEntry)
+	if entry == "" {
+		return ""
+	}
+	if root == "" {
+		return entry
+	}
+	return filepath.Join(root, entry)
+}
+
+// archiveRootPath turns an archive display label into safe folder segments:
+// "bundle.zip" -> "bundle", "outer.zip!sub/inner.zip" -> "outer/sub/inner".
+func archiveRootPath(archive string) string {
+	parts := strings.Split(archive, "!")
+	segments := make([]string, 0, len(parts))
+	for i, part := range parts {
+		part = strings.ReplaceAll(part, "\\", "/")
+		if i == 0 {
+			base := path.Base(part)
+			if base == "" || base == "." || base == "/" {
+				continue
+			}
+			if seg := sanitizePathSegment(trimZipExt(base)); seg != "" {
+				segments = append(segments, seg)
+			}
+			continue
+		}
+		clean := path.Clean(part)
+		if clean == "" || clean == "." || clean == "/" {
+			continue
+		}
+		segs := strings.Split(clean, "/")
+		for j, seg := range segs {
+			if seg == "" || seg == "." || seg == ".." {
+				continue
+			}
+			if j == len(segs)-1 {
+				seg = trimZipExt(seg)
+			}
+			if seg = sanitizePathSegment(seg); seg != "" {
+				segments = append(segments, seg)
+			}
+		}
+	}
+	if len(segments) == 0 {
+		return ""
+	}
+	return filepath.Join(segments...)
+}
+
+func trimZipExt(name string) string {
+	if ext := path.Ext(name); strings.EqualFold(ext, ".zip") {
+		return strings.TrimSuffix(name, ext)
+	}
+	return name
+}
+
+// sanitizeArchivePath cleans an archive-relative path and sanitizes each
+// segment so it is safe to use as a nested output directory.
+func sanitizeArchivePath(rel string) string {
+	rel = strings.ReplaceAll(rel, "\\", "/")
+	clean := path.Clean(rel)
+	if clean == "" || clean == "." || clean == "/" {
+		return ""
+	}
+	parts := strings.Split(clean, "/")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return ""
+		}
+		part = sanitizePathSegment(part)
+		if part == "" {
+			return ""
+		}
+		out = append(out, part)
+	}
+	return filepath.Join(out...)
+}
+
+func sanitizePathSegment(segment string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(segment) {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			continue
+		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|':
+			b.WriteRune('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return "_"
+	}
+	return out
+}
+
 func displayPath(f fileEntry) string {
 	if f.display != "" {
 		return f.display

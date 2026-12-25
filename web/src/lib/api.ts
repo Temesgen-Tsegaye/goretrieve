@@ -72,6 +72,7 @@ export interface ConfigInfo {
   keyword_weight: number;
   token_budget: number;
   output_dir: string;
+  originals_dir: string;
   supported_strategies: string[];
   supported_modes: string[];
   supported_process_options: string[];
@@ -90,52 +91,6 @@ export interface Stats {
   embedding_dimension: number;
   llm_model: string;
   llm_available: boolean;
-}
-
-export interface DocumentSummary {
-  project_id?: string;
-  doc_id: string;
-  file_path: string;
-  status: string;
-  chunks_count: number;
-  content_length: number;
-  content_summary?: string;
-  error_msg?: string;
-  chunk_method?: string;
-  parse_engine?: string;
-  parse_format?: string;
-  process_start_time?: number;
-  process_end_time?: number;
-  hard_fallback_split?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface HeadingRef {
-  level: number;
-  heading: string;
-  parent_headings?: string[];
-}
-
-export interface SidecarRef {
-  type: string;
-  id: string;
-  refs?: { type: string; id: string }[];
-}
-
-export interface Chunk {
-  chunk_id: string;
-  tokens: number;
-  content: string;
-  full_doc_id: string;
-  chunk_order_index: number;
-  file_path: string;
-  sidecar?: SidecarRef;
-  heading?: HeadingRef;
-  llm_cache_list?: string[];
-}
-
-export interface DocumentDetail extends DocumentSummary {
-  chunks: Chunk[];
 }
 
 export interface IngestResult {
@@ -162,7 +117,13 @@ export interface IngestIssue {
 export type IngestEntryStatus = "pending" | "processing" | "parsed" | "passed" | "failed" | "skipped";
 
 export interface IngestEntry {
+  id?: string;
+  parent_id?: string;
   file: string;
+  name?: string;
+  relative_path?: string;
+  kind?: string;
+  depth?: number;
   status: IngestEntryStatus;
   parser?: string;
   doc_id?: string;
@@ -170,12 +131,22 @@ export interface IngestEntry {
   tokens?: number;
   error?: string;
   message?: string;
+  storage_path?: string;
+  extracted_path?: string;
+  replacement_path?: string;
+  size_bytes?: number;
+  failed_phase?: string;
+  metadata?: Record<string, unknown>;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface UploadJob {
   job_id: string;
   project_id?: string;
   filename: string;
+  kind?: string;
+  original_path?: string;
   phase?: "parse" | "chunk";
   status: "pending" | "running" | "parsed" | "completed" | "failed";
   entries: IngestEntry[];
@@ -184,6 +155,52 @@ export interface UploadJob {
   skipped?: IngestIssue[];
   error?: string;
   duration_ms?: number;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface IngestBatch {
+  id: string;
+  project_id?: string;
+  name: string;
+  filename?: string;
+  kind: string;
+  original_path?: string;
+  content_hash?: string;
+  size_bytes?: number;
+  phase: string;
+  status: string;
+  error?: string;
+  strategy?: string;
+  process_options?: string;
+  chunk_token_size?: number;
+  chunk_overlap_token_size?: number;
+  chunk_options?: Record<string, unknown>;
+  total_entries: number;
+  parsed_entries: number;
+  chunked_entries: number;
+  failed_entries: number;
+  skipped_entries: number;
+  created_at: number;
+  updated_at: number;
+  started_at?: number;
+  finished_at?: number;
+  duration_ms?: number;
+}
+
+export interface IngestEvent {
+  id: string;
+  batch_id: string;
+  entry_id?: string;
+  stage: string;
+  status?: string;
+  message?: string;
+  created_at: number;
+}
+
+export interface IngestDetail extends IngestBatch {
+  entries: IngestEntry[];
+  events?: IngestEvent[];
 }
 
 export interface ChunkUploadPayload {
@@ -217,6 +234,18 @@ export interface QueryPayload {
   mode?: string;
   top_k?: number;
   doc_id?: string;
+}
+
+export interface HeadingRef {
+  level: number;
+  heading: string;
+  parent_headings?: string[];
+}
+
+export interface SidecarRef {
+  type: string;
+  id: string;
+  refs?: { type: string; id: string }[];
 }
 
 export interface SearchHit {
@@ -302,7 +331,6 @@ export const api = {
     request<{ deleted: string }>(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
   config: () => request<ConfigInfo>("/api/config"),
   stats: () => request<Stats>("/api/stats"),
-  documents: () => request<{ documents: DocumentSummary[]; count: number }>("/api/documents"),
   parserRouting: () => request<ParserRoutingResponse>("/api/parser/routing"),
   updateParserRouting: (config: RoutingConfig) =>
     request<ParserRoutingResponse>("/api/parser/routing", {
@@ -310,9 +338,6 @@ export const api = {
       body: JSON.stringify(config),
     }),
   resetParserRouting: () => request<ParserRoutingResponse>("/api/parser/routing", { method: "DELETE" }),
-  document: (id: string) => request<DocumentDetail>(`/api/documents/${encodeURIComponent(id)}`),
-  deleteDocument: (id: string) =>
-    request<{ deleted: string }>(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   ingestText: (payload: IngestTextPayload) =>
     request<IngestResult>("/api/documents/text", {
       method: "POST",
@@ -331,6 +356,41 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  ingests: () => request<{ ingests: IngestBatch[]; count: number }>("/api/ingests"),
+  ingest: (id: string) => request<IngestDetail>(`/api/ingests/${encodeURIComponent(id)}`),
+  chunkIngest: (id: string, payload: ChunkUploadPayload) =>
+    request<unknown>(`/api/ingests/${encodeURIComponent(id)}/chunk`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  replaceIngestEntry: (batchId: string, entryId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<IngestDetail>(
+      `/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}/replace`,
+      { method: "POST", body: form },
+    );
+  },
+  downloadIngestEntry: async (batchId: string, entryId: string): Promise<Blob> => {
+    const headers = new Headers();
+    const projectId = getActiveProjectId();
+    if (projectId) headers.set("X-Project-ID", projectId);
+    const res = await fetch(
+      `${API_BASE}/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}/download`,
+      { headers, cache: "no-store" },
+    );
+    if (!res.ok) {
+      let message = `Download failed with status ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) message = data.error;
+      } catch {
+        // ignore non-JSON error body
+      }
+      throw new ApiError(message, res.status);
+    }
+    return res.blob();
+  },
   retrieve: (payload: QueryPayload) =>
     request<RetrieveResult>("/api/retrieve", {
       method: "POST",

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { DocumentView } from "@/components/document-view";
+import { IngestDetailView } from "@/components/ingest-detail-view";
 
 export const metadata: Metadata = {
-  title: "Document",
+  title: "Ingest detail",
 };
 
-function DocumentFallback() {
+function IngestDetailFallback() {
   return (
     <div className="space-y-8">
       <div className="h-4 w-28 animate-pulse rounded bg-white/[0.06]" />
@@ -22,8 +22,8 @@ function DocumentFallback() {
 
 export default function Page() {
   return (
-    <Suspense fallback={<DocumentFallback />}>
-      <DocumentView />
+    <Suspense fallback={<IngestDetailFallback />}>
+      <IngestDetailView />
     </Suspense>
   );
 }

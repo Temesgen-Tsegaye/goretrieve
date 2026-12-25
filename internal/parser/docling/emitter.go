@@ -21,13 +21,14 @@ type emitter struct {
 	charCount int64
 	pageCount int
 	section   []string
+	element   string
 }
 
 func newEmitter(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, maxBlock int, artifacts parser.ArtifactSink) *emitter {
 	if maxBlock <= 0 {
 		maxBlock = 1 << 20
 	}
-	return &emitter{ctx: ctx, req: req, sink: sink, artifacts: artifacts, maxBlock: maxBlock}
+	return &emitter{ctx: ctx, req: req, sink: sink, artifacts: artifacts, maxBlock: maxBlock, element: "docling"}
 }
 
 func (e *emitter) write(blk document.ContentBlock, page int) error {
@@ -40,7 +41,7 @@ func (e *emitter) write(blk document.ContentBlock, page int) error {
 		Path:        e.req.OriginalPath(),
 		Page:        page,
 		Sequence:    e.seq,
-		ElementPath: "docling",
+		ElementPath: e.element,
 	}
 	if len(e.section) > 0 {
 		blk.Section = append([]string(nil), e.section...)

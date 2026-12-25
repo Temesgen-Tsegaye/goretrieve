@@ -28,18 +28,19 @@ func ensureDir(dir string) error {
 }
 
 // docWriter streams blocks and sidecars into one staging directory per
-// document and commits it atomically as <output>/<doc_id>/:
+// document and commits it atomically as <output>/<relPath>/ where relPath is
+// normally the doc id, or the archive-relative path for archive entries:
 //
-//	<doc_id>/content.jsonl           streamed content blocks
-//	<doc_id>/meta.json               document metadata
-//	<doc_id>/parsed/blocks.jsonl     meta line + reconstructable blocks
-//	<doc_id>/parsed/meta.json        sidecar document metadata
-//	<doc_id>/parsed/tables.json      table objects, when present
-//	<doc_id>/parsed/drawings.json    image objects, when present
-//	<doc_id>/parsed/equations.json   equations, when present
-//	<doc_id>/parsed/docling.json     raw structured parser document, when emitted
-//	<doc_id>/parsed/document.md      markdown rendering, when emitted
-//	<doc_id>/parsed/assets/...       extracted image bytes, when emitted
+//	<relPath>/content.jsonl                streamed content blocks
+//	<relPath>/meta.json                    document metadata
+//	<relPath>/parsed/blocks.jsonl          meta line + reconstructable blocks
+//	<relPath>/parsed/meta.json             sidecar document metadata
+//	<relPath>/parsed/tables.json           table objects, when present
+//	<relPath>/parsed/drawings.json         image objects, when present
+//	<relPath>/parsed/equations.json        equations, when present
+//	<relPath>/parsed/docling.json          raw structured parser document, when emitted
+//	<relPath>/parsed/document.md           markdown rendering, when emitted
+//	<relPath>/parsed/assets/...            extracted image bytes, when emitted
 //
 // Everything is written to a hidden staging directory and renamed only after
 // parsing succeeds, so failed documents leave no partial files behind.
@@ -48,6 +49,7 @@ type docWriter struct {
 	overwrite bool
 
 	docDir     string
+	relPath    string
 	blockPath  string
 	metaPath   string
 	sidecarDir string
@@ -70,11 +72,20 @@ type docWriter struct {
 	done  bool
 }
 
-func newDocWriter(ctx context.Context, dir, docID string, overwrite bool) (*docWriter, error) {
-	docDir := filepath.Join(dir, docID)
+func newDocWriter(ctx context.Context, dir, relPath string, overwrite bool) (*docWriter, error) {
+	relPath = filepath.Clean(filepath.FromSlash(strings.TrimSpace(relPath)))
+	if relPath == "" || relPath == "." || filepath.IsAbs(relPath) || relPath == ".." ||
+		strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("ingest: invalid output path %q", relPath)
+	}
+	docDir := filepath.Join(dir, relPath)
+	if !withinDir(docDir, dir) || docDir == filepath.Clean(dir) {
+		return nil, fmt.Errorf("ingest: output path escapes output dir: %q", relPath)
+	}
 	w := &docWriter{
 		ctx:        ctx,
 		overwrite:  overwrite,
+		relPath:    relPath,
 		docDir:     docDir,
 		blockPath:  filepath.Join(docDir, "content.jsonl"),
 		metaPath:   filepath.Join(docDir, "meta.json"),
@@ -88,7 +99,7 @@ func newDocWriter(ctx context.Context, dir, docID string, overwrite bool) (*docW
 		}
 	}
 
-	stageDir, err := os.MkdirTemp(dir, "."+docID+".*")
+	stageDir, err := os.MkdirTemp(dir, ".goretrieve-ingest-*")
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +276,9 @@ func (w *docWriter) commit(meta *document.Metadata) error {
 
 	if w.overwrite {
 		_ = os.RemoveAll(w.docDir)
+	}
+	if err := os.MkdirAll(filepath.Dir(w.docDir), 0o755); err != nil {
+		return err
 	}
 	if err := os.Rename(w.stageDir, w.docDir); err != nil {
 		return err

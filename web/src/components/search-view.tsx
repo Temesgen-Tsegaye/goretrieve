@@ -12,7 +12,7 @@ import {
   IconSparkles,
 } from "@/components/icons";
 import { CopyButton, EmptyState, ErrorBanner, PageHeader, Skeleton, WarningBanner } from "@/components/ui";
-import { api, type ConfigInfo, type DocumentSummary, type RetrieveResult, type SearchHit } from "@/lib/api";
+import { api, type ConfigInfo, type RetrieveResult, type SearchHit } from "@/lib/api";
 import { baseName, formatNumber, headingTrail, shortDocID } from "@/lib/format";
 
 const EXAMPLES = [
@@ -55,7 +55,6 @@ export function SearchView() {
   const [docID, setDocID] = useState(initialDocID);
   const [useAnswer, setUseAnswer] = useState(false);
 
-  const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [config, setConfig] = useState<ConfigInfo | null>(null);
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [loading, setLoading] = useState(() => initialQuery !== "");
@@ -64,11 +63,14 @@ export function SearchView() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([api.documents(), api.config()]).then(([docsRes, cfgRes]) => {
-      if (cancelled) return;
-      if (docsRes.status === "fulfilled") setDocs(docsRes.value.documents);
-      if (cfgRes.status === "fulfilled") setConfig(cfgRes.value);
-    });
+    api
+      .config()
+      .then((cfg) => {
+        if (!cancelled) setConfig(cfg);
+      })
+      .catch(() => {
+        // Config is only used for defaults/placeholders; search surfaces its own errors.
+      });
     return () => {
       cancelled = true;
     };
@@ -164,13 +166,12 @@ export function SearchView() {
   }
 
   const modeChoices = config?.supported_modes ?? ["hybrid", "keyword", "vector"];
-  const docFilterMissing = docID !== "" && !docs.some((d) => d.doc_id === docID);
 
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="Retrieval"
-        title="Search your library"
+        title="Search"
         description="Run hybrid, keyword or vector retrieval over chunked documents. Toggle answer generation to synthesize a cited response from the retrieved context."
       />
 
@@ -208,7 +209,7 @@ export function SearchView() {
             </div>
           </div>
 
-          <div className="grid gap-4 border-t border-white/[0.06] pt-4 sm:grid-cols-3">
+          <div className="grid gap-4 border-t border-white/[0.06] pt-4 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="search-mode">
                 Retrieval mode
@@ -242,25 +243,6 @@ export function SearchView() {
                 placeholder={`${defaultTopK} (default, max ${maxTopK})`}
               />
             </div>
-            <div>
-              <label className="label" htmlFor="search-doc">
-                Document filter
-              </label>
-              <select
-                id="search-doc"
-                className="field"
-                value={docID}
-                onChange={(e) => setDocID(e.target.value)}
-              >
-                <option value="">All documents</option>
-                {docFilterMissing ? <option value={docID}>{docID}</option> : null}
-                {docs.map((doc) => (
-                  <option key={doc.doc_id} value={doc.doc_id}>
-                    {doc.file_path}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
 
           <div className="flex flex-col gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -293,22 +275,20 @@ export function SearchView() {
             ) : null}
           </div>
 
-          {docs.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-zinc-500">Try:</span>
-              {EXAMPLES.map((example) => (
-                <button
-                  key={example}
-                  type="button"
-                  onClick={() => runExample(example)}
-                  disabled={loading}
-                  className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-emerald-400/30 hover:text-emerald-200 disabled:opacity-50"
-                >
-                  {example}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-zinc-500">Try:</span>
+            {EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => runExample(example)}
+                disabled={loading}
+                className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-emerald-400/30 hover:text-emerald-200 disabled:opacity-50"
+              >
+                {example}
+              </button>
+            ))}
+          </div>
         </form>
       </section>
 
@@ -427,17 +407,11 @@ export function SearchView() {
         <EmptyState
           icon={<IconLayers className="h-5 w-5" />}
           title="Retrieve grounded context"
-          description={
-            docs.length === 0
-              ? "Your library is empty. Ingest a document first, then come back to search its chunks."
-              : "Enter a question or phrase above. Hybrid mode blends BM25 keyword scores with vector similarity; retrieve chunks alone or generate a cited answer when an answer model is configured."
-          }
+          description="Enter a question or phrase above. Hybrid mode blends BM25 keyword scores with vector similarity; retrieve chunks alone or generate a cited answer when an answer model is configured."
           action={
-            docs.length === 0 ? (
-              <Link href="/ingest" className="btn btn-primary">
-                Ingest a document
-              </Link>
-            ) : undefined
+            <Link href="/ingest" className="btn btn-primary">
+              Ingest a document
+            </Link>
           }
         />
       ) : null}
@@ -495,13 +469,10 @@ function HitCard({ hit, index }: { hit: SearchHit; index: number }) {
       </div>
 
       <footer className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-white/[0.06] px-4 py-2.5 text-[11px] text-zinc-500 sm:px-5">
-        <Link
-          href={`/documents/${encodeURIComponent(hit.doc_id)}`}
-          className="inline-flex min-w-0 items-center gap-1.5 text-zinc-300 transition hover:text-emerald-300"
-        >
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-zinc-300">
           <IconFile className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{baseName(hit.file_path)}</span>
-        </Link>
+        </span>
         <span className="font-mono">{shortDocID(hit.doc_id)}</span>
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <span>{formatNumber(hit.tokens)} tokens</span>

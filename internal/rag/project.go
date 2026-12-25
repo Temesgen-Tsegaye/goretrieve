@@ -458,6 +458,9 @@ var projectKVNamespaces = []string{
 	chunking.NSEntitiesVDB,
 	chunking.NSRelationsVDB,
 	parserRoutingNamespace,
+	nsIngestBatches,
+	nsIngestEntries,
+	nsIngestEvents,
 }
 
 var projectVectorNamespaces = []string{
@@ -501,6 +504,7 @@ func (e *Engine) DeleteProject(ctx context.Context, id string) error {
 	delete(e.runtimes, id)
 	e.runtimeMu.Unlock()
 	_ = removeOutputDir(e.outputDir, id)
+	_ = removeOutputDir(e.originalDir, id)
 	return nil
 }
 

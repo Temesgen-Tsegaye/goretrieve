@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -24,7 +25,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 	router := gin.New()
 	router.Use(requestLogger(), recoveryMiddleware(), corsMiddleware(cfg.Server.CORSOrigins))
 	router.MaxMultipartMemory = 32 << 20
-	jobs := newUploadJobStore()
+	jobs := newUploadJobStore(engine)
 
 	api := router.Group("/api")
 	{
@@ -144,61 +145,85 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusOK, gin.H{"deleted": rag.NormalizeProjectID(id)})
 		})
 
-		api.GET("/documents", func(c *gin.Context) {
-			docs, err := engine.Documents(c.Request.Context(), requestProjectID(c))
+		api.GET("/uploads/:id", func(c *gin.Context) {
+			id := c.Param("id")
+			snap, ok := jobs.snapshot(id)
+			if !ok {
+				detail, err := engine.GetIngestBatch(c.Request.Context(), id, requestProjectID(c))
+				if err != nil {
+					fail(c, http.StatusNotFound, errors.New("upload job not found"))
+					return
+				}
+				snap = snapshotFromDetail(detail)
+			}
+			c.JSON(http.StatusOK, snap)
+		})
+		api.GET("/ingests", func(c *gin.Context) {
+			batches, err := engine.ListIngestBatches(c.Request.Context(), requestProjectID(c))
 			if err != nil {
 				failLookup(c, err)
 				return
 			}
-			c.JSON(http.StatusOK, gin.H{"documents": docs, "count": len(docs)})
+			c.JSON(http.StatusOK, gin.H{"ingests": batches, "count": len(batches)})
 		})
-		api.GET("/uploads/:id", func(c *gin.Context) {
-			snap, ok := jobs.snapshot(c.Param("id"))
-			if !ok {
-				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+		api.GET("/ingests/:id", func(c *gin.Context) {
+			detail, err := engine.GetIngestBatch(c.Request.Context(), c.Param("id"), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
 				return
 			}
-			c.JSON(http.StatusOK, snap)
+			c.JSON(http.StatusOK, detail)
 		})
-		api.POST("/uploads/:id/chunk", func(c *gin.Context) {
-			id := c.Param("id")
-			var req uploadChunkRequest
-			if c.Request.ContentLength != 0 {
-				if err := c.ShouldBindJSON(&req); err != nil {
-					fail(c, http.StatusBadRequest, err)
-					return
-				}
-			}
-			jobSnap, ok := jobs.snapshot(id)
-			if !ok {
-				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+		api.GET("/ingests/:id/entries/:entryId/download", func(c *gin.Context) {
+			data, filename, err := engine.ReadIngestEntryOriginal(c.Request.Context(), c.Param("id"), c.Param("entryId"), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
 				return
 			}
-			opts := req.toOptions()
-			opts.ProjectID = jobSnap.ProjectID
-			if _, _, err := engine.ResolveIngestOptions(opts); err != nil {
+			disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+			if disposition == "" {
+				disposition = "attachment"
+			}
+			c.Header("Content-Disposition", disposition)
+			c.Data(http.StatusOK, "application/octet-stream", data)
+		})
+		api.POST("/ingests/:id/entries/:entryId/replace", func(c *gin.Context) {
+			if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
 				fail(c, http.StatusBadRequest, err)
 				return
 			}
-			docs, status, err := jobs.beginChunk(id)
+			header, err := c.FormFile("file")
 			if err != nil {
-				fail(c, status, err)
+				fail(c, http.StatusBadRequest, errors.New("file field is required"))
 				return
 			}
-			snap, ok := jobs.snapshot(id)
-			if !ok {
-				fail(c, http.StatusNotFound, errors.New("upload job not found"))
+			f, err := header.Open()
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
 				return
 			}
-			startChunkJob(jobs, engine, id, docs, opts)
-			slog.Info("upload chunk accepted",
-				"job_id", id,
-				"documents", len(docs),
-				"strategy", opts.Strategy,
-				"process_options", opts.ProcessOptions,
-			)
-			c.JSON(status, snap)
+			defer f.Close()
+			projectID := strings.TrimSpace(c.PostForm("project_id"))
+			if projectID == "" {
+				projectID = requestProjectID(c)
+			}
+			detail, err := engine.ReplaceIngestEntry(c.Request.Context(), c.Param("id"), c.Param("entryId"), header.Filename, f, rag.IngestOptions{ProjectID: projectID})
+			if err != nil {
+				if detail != nil {
+					jobs.refreshFromDetail(detail)
+				}
+				if errors.Is(err, rag.ErrNotFound) || errors.Is(err, rag.ErrProjectNotFound) {
+					failLookup(c, err)
+				} else {
+					fail(c, http.StatusBadRequest, err)
+				}
+				return
+			}
+			jobs.refreshFromDetail(detail)
+			c.JSON(http.StatusOK, detail)
 		})
+		api.POST("/uploads/:id/chunk", func(c *gin.Context) { handleUploadChunk(c, jobs, engine) })
+		api.POST("/ingests/:id/chunk", func(c *gin.Context) { handleUploadChunk(c, jobs, engine) })
 		api.POST("/documents/text", func(c *gin.Context) {
 			var req ingestRequest
 			if err := c.ShouldBindJSON(&req); err != nil {
@@ -220,6 +245,9 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				"tokens", res.Tokens,
 				"duration_ms", res.DurationMS,
 			)
+			batchRes := &rag.IngestBatchResult{Results: []rag.IngestResult{*res}}
+			persistSyncIngest(engine, req.ProjectID, res.FilePath, "text", batchRes, req.toOptions(), time.Duration(res.DurationMS)*time.Millisecond)
+			res.IngestID = batchRes.IngestID
 			c.JSON(http.StatusCreated, res)
 		})
 		api.POST("/documents/file", func(c *gin.Context) {
@@ -309,32 +337,13 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			for _, issue := range res.Skipped {
 				slog.Info("upload entry skipped", "filename", name, "file", issue.File, "reason", issue.Message)
 			}
+			kind := "file"
+			if strings.HasSuffix(strings.ToLower(displayName), ".zip") {
+				kind = "zip"
+			}
+			persistSyncIngest(engine, opts.ProjectID, displayName, kind, res, opts, time.Since(uploadStart))
 			c.JSON(http.StatusCreated, res)
 		})
-		api.GET("/documents/:id", func(c *gin.Context) {
-			detail, err := engine.GetDocument(c.Request.Context(), c.Param("id"), requestProjectID(c))
-			if err != nil {
-				failLookup(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, detail)
-		})
-		api.GET("/documents/:id/chunks", func(c *gin.Context) {
-			chunks, err := engine.Chunks(c.Request.Context(), c.Param("id"), requestProjectID(c))
-			if err != nil {
-				failLookup(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"doc_id": c.Param("id"), "chunks": chunks, "count": len(chunks)})
-		})
-		api.DELETE("/documents/:id", func(c *gin.Context) {
-			if err := engine.DeleteDocument(c.Request.Context(), c.Param("id"), requestProjectID(c)); err != nil {
-				failLookup(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"deleted": c.Param("id")})
-		})
-
 		api.POST("/retrieve", func(c *gin.Context) {
 			req, opts, err := bindQuery(c)
 			if err != nil {
@@ -422,6 +431,50 @@ func (r uploadChunkRequest) toOptions() rag.IngestOptions {
 		ChunkOverlap:   r.ChunkOverlap,
 		ChunkOptions:   r.ChunkOptions,
 	}
+}
+
+func handleUploadChunk(c *gin.Context, jobs *uploadJobStore, engine *rag.Engine) {
+	id := c.Param("id")
+	var req uploadChunkRequest
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+	}
+	jobSnap, ok := jobs.snapshot(id)
+	if !ok {
+		detail, err := engine.GetIngestBatch(c.Request.Context(), id, requestProjectID(c))
+		if err != nil {
+			fail(c, http.StatusNotFound, errors.New("upload job not found"))
+			return
+		}
+		jobSnap = jobs.adopt(detail)
+	}
+	opts := req.toOptions()
+	opts.ProjectID = jobSnap.ProjectID
+	if _, _, err := engine.ResolveIngestOptions(opts); err != nil {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
+	docs, status, err := jobs.beginChunk(id, opts)
+	if err != nil {
+		fail(c, status, err)
+		return
+	}
+	snap, ok := jobs.snapshot(id)
+	if !ok {
+		fail(c, http.StatusNotFound, errors.New("upload job not found"))
+		return
+	}
+	startChunkJob(jobs, engine, id, docs, opts)
+	slog.Info("upload chunk accepted",
+		"job_id", id,
+		"documents", len(docs),
+		"strategy", opts.Strategy,
+		"process_options", opts.ProcessOptions,
+	)
+	c.JSON(status, snap)
 }
 
 type queryRequest struct {

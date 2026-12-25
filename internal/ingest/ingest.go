@@ -51,6 +51,11 @@ type Options struct {
 	Routing *parser.RoutingConfig
 	// ProjectID is recorded in parsed metadata for provenance.
 	ProjectID string
+	// OutputRelPath overrides the relative output directory for a non-archive
+	// input (used for surgical replacement of an existing entry).
+	OutputRelPath string
+	// SourceLabel overrides the provenance path for a non-archive input.
+	SourceLabel string
 	// DryRun resolves and reports selections without parsing or writing.
 	DryRun bool
 	// DocID generates a document id from an absolute file path. Defaults to
@@ -97,8 +102,10 @@ type Result struct {
 	ConvertedFrom string        `json:"converted_from,omitempty"`
 	DuplicateOf   string        `json:"duplicate_of,omitempty"`
 	Output        string        `json:"output,omitempty"`
+	OutputDir     string        `json:"output_dir,omitempty"`
 	MetadataPath  string        `json:"metadata_path,omitempty"`
 	SidecarPath   string        `json:"sidecar_path,omitempty"`
+	RelativePath  string        `json:"relative_path,omitempty"`
 	Blocks        int           `json:"blocks,omitempty"`
 	CharCount     int64         `json:"char_count,omitempty"`
 	Duration      time.Duration `json:"-"`
@@ -334,7 +341,18 @@ func (o *Orchestrator) ingestFile(ctx context.Context, f fileEntry, selectOpts p
 	}
 
 	res.DocID = o.opts.DocID(f.abs)
-	w, err := newDocWriter(ctx, o.opts.OutputDir, res.DocID, o.opts.Overwrite)
+	outputRel := res.DocID
+	if f.archiveEntry == "" && strings.TrimSpace(o.opts.OutputRelPath) != "" {
+		outputRel = filepath.Clean(filepath.FromSlash(strings.TrimSpace(o.opts.OutputRelPath)))
+	} else if rel := archiveOutputRel(f); rel != "" {
+		outputRel = rel
+	}
+	res.OutputDir = filepath.Join(o.opts.OutputDir, outputRel)
+	res.RelativePath = f.archiveEntry
+	if f.archiveEntry == "" && strings.TrimSpace(o.opts.SourceLabel) != "" {
+		sourcePath = o.opts.SourceLabel
+	}
+	w, err := newDocWriter(ctx, o.opts.OutputDir, outputRel, o.opts.Overwrite)
 	if err != nil {
 		res.Err = err
 		return res

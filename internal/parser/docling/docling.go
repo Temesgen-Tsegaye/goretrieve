@@ -10,7 +10,10 @@ import (
 	"os"
 	"strings"
 
+	gd "github.com/unitedrhino/docling"
+
 	"goretrieve/internal/document"
+	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 )
 
@@ -18,15 +21,22 @@ import (
 type Parser struct {
 	limits parser.LimitsConfig
 	client *client
+	ocr    *ocr.Client
 }
 
 // New returns a Docling parser. It validates the endpoint and client settings.
 func New(cfg parser.DoclingConfig, limits parser.LimitsConfig) (*Parser, error) {
+	return NewWithOCR(cfg, limits, nil)
+}
+
+// NewWithOCR returns a Docling parser that can use the configured vision OCR
+// client for images and scanned PDFs instead of sending them to Docling.
+func NewWithOCR(cfg parser.DoclingConfig, limits parser.LimitsConfig, ocrClient *ocr.Client) (*Parser, error) {
 	c, err := newClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Parser{limits: limits, client: c}, nil
+	return &Parser{limits: limits, client: c, ocr: ocrClient}, nil
 }
 
 // Parse implements parser.Parser.
@@ -34,7 +44,8 @@ func (p *Parser) Parse(ctx context.Context, req parser.ParseRequest, sink parser
 	if sink == nil {
 		return nil, errors.New("docling: nil sink")
 	}
-	if _, err := parser.ExtensionOf(req.FilePath); err != nil {
+	ext, err := parser.ExtensionOf(req.FilePath)
+	if err != nil {
 		return nil, err
 	}
 	st, err := os.Stat(req.FilePath)
@@ -49,11 +60,132 @@ func (p *Parser) Parse(ctx context.Context, req parser.ParseRequest, sink parser
 		sink = &parser.LimitingSink{Inner: sink, MaxBlocks: p.limits.MaxBlocks}
 	}
 
+	if p.shouldUseOCR(req.FilePath, ext) {
+		meta, ocrErr := p.parseOCR(ctx, req, sink, artifacts, ext)
+		if ocrErr == nil {
+			return meta, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// If OCR is unavailable or fails, fall through to Docling so the
+		// document is still processed through the normal engine.
+	}
+
 	conv, err := p.client.convert(ctx, req.FilePath)
 	if err != nil {
 		return nil, err
 	}
 	return p.emit(ctx, req, sink, artifacts, conv)
+}
+
+func (p *Parser) shouldUseOCR(path, ext string) bool {
+	if p.ocr == nil || p.ocr.Available() != nil {
+		return false
+	}
+	if isImageExtension(ext) {
+		return true
+	}
+	if ext != "pdf" {
+		return false
+	}
+	return !pdfHasTextLayer(path, p.limits)
+}
+
+func isImageExtension(ext string) bool {
+	switch ext {
+	case "png", "jpg", "jpeg", "tiff", "tif", "webp", "bmp", "gif":
+		return true
+	}
+	return false
+}
+
+// pdfHasTextLayer performs a fast local text-layer probe so scanned PDFs go
+// straight to the vision OCR client instead of waiting for Docling's CPU OCR.
+// On unreadable or malformed PDFs it returns true and leaves error handling to
+// the existing Docling path.
+func pdfHasTextLayer(path string, limits parser.LimitsConfig) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	opts := gd.ParseOptions{
+		OriginURI:                         path,
+		DisablePopplerFallback:            true,
+		DisablePDFEmbeddedImageExtraction: true,
+	}
+	if limits.MaxFileBytes > 0 {
+		opts.PDFLimits.MaxFileBytes = limits.MaxFileBytes
+	}
+	if limits.MaxPages > 0 {
+		opts.PDFLimits.MaxPages = limits.MaxPages
+	}
+	doc, err := gd.ParseByExtWithOptions(path, data, opts)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "content is empty") {
+			return false
+		}
+		return true
+	}
+	if doc == nil {
+		return false
+	}
+	for i := range doc.Texts {
+		if strings.TrimSpace(doc.Texts[i].Text) != "" || strings.TrimSpace(doc.Texts[i].Orig) != "" {
+			return true
+		}
+	}
+	return len(doc.Tables) > 0
+}
+
+func (p *Parser) parseOCR(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, artifacts parser.ArtifactSink, ext string) (*document.Metadata, error) {
+	e := newEmitter(ctx, req, sink, p.maxBlockBytes(), artifacts)
+	e.element = "ocr:" + p.ocr.Provider()
+
+	pages := 0
+	if isImageExtension(ext) {
+		text, err := p.ocr.ExtractImage(ctx, req.FilePath)
+		if err != nil {
+			return nil, err
+		}
+		pages = 1
+		if err := emitOCRPage(e, 1, text); err != nil {
+			return nil, err
+		}
+	} else {
+		out, err := p.ocr.ExtractPDF(ctx, req.FilePath)
+		if err != nil {
+			return nil, err
+		}
+		pages = len(out)
+		for _, page := range out {
+			if err := emitOCRPage(e, page.Page, page.Text); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if e.seq == 0 {
+		return nil, &parser.NoTextError{Path: req.FilePath, Format: "ocr"}
+	}
+	meta := e.metadata("raw", pages)
+	meta.Extra = map[string]any{
+		"extension":    ext,
+		"ocr":          "vision",
+		"ocr_provider": p.ocr.Provider(),
+	}
+	return meta, nil
+}
+
+func emitOCRPage(e *emitter, page int, text string) error {
+	for _, para := range strings.Split(strings.TrimSpace(text), "\n\n") {
+		if strings.TrimSpace(para) == "" {
+			continue
+		}
+		if err := e.paragraph(para, page); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Parser) emit(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink, artifacts parser.ArtifactSink, conv *conversion) (*document.Metadata, error) {

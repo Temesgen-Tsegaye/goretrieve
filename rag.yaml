@@ -111,5 +111,10 @@ llm:
   timeout_seconds: 120
 
 ingest:
+  # Parsed sidecars live under <output_dir>/<project_id>/<doc_id>/ for direct
+  # files, and mirror the archive's folder structure for zip entries:
+  # <output_dir>/<project_id>/<archive>/<path-inside-zip>/...
   output_dir: data/extracted
+  # Uploaded originals are preserved here at <original_dir>/<project_id>/<filename>.
+  original_dir: data/originals
   workers: 1

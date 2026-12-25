@@ -14,35 +14,27 @@ import {
   IconUpload,
   IconZap,
 } from "@/components/icons";
-import { ErrorBanner, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
-import { api, type ConfigInfo, type DocumentSummary, type Stats } from "@/lib/api";
-import {
-  chunkMethodLabel,
-  fileExtension,
-  formatChars,
-  formatNumber,
-  formatTimestamp,
-} from "@/lib/format";
+import { ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
+import { api, type ConfigInfo, type Stats } from "@/lib/api";
+import { chunkMethodLabel, formatNumber } from "@/lib/format";
 
 export function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
-  const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [config, setConfig] = useState<ConfigInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchAll = useCallback(async () => {
-    const [st, list, cfg] = await Promise.all([api.stats(), api.documents(), api.config()]);
-    return { st, list, cfg };
+    const [st, cfg] = await Promise.all([api.stats(), api.config()]);
+    return { st, cfg };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     fetchAll()
-      .then(({ st, list, cfg }) => {
+      .then(({ st, cfg }) => {
         if (cancelled) return;
         setStats(st);
-        setDocs(list.documents.slice(0, 6));
         setConfig(cfg);
       })
       .catch((err) => {
@@ -60,9 +52,8 @@ export function Dashboard() {
     setLoading(true);
     setError(null);
     try {
-      const { st, list, cfg } = await fetchAll();
+      const { st, cfg } = await fetchAll();
       setStats(st);
-      setDocs(list.documents.slice(0, 6));
       setConfig(cfg);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load workspace data");
@@ -159,60 +150,6 @@ export function Dashboard() {
             </form>
           </section>
 
-          <section className="card overflow-hidden">
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4 sm:px-6">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-100">Recent documents</h2>
-                <p className="text-xs text-zinc-500">Newest ingestions appear first.</p>
-              </div>
-              <Link href="/documents" className="text-xs font-medium text-emerald-300 transition hover:text-emerald-200">
-                View library →
-              </Link>
-            </div>
-            {loading && docs.length === 0 ? (
-              <div className="space-y-3 p-5 sm:p-6">
-                {[0, 1, 2].map((i) => (
-                  <Skeleton key={i} className="h-14 w-full" />
-                ))}
-              </div>
-            ) : docs.length === 0 ? (
-              <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-                <p className="text-sm text-zinc-400">No documents yet. Ingest pasted text or upload a file to get started.</p>
-                <Link href="/ingest" className="btn btn-primary">
-                  <IconUpload className="h-4 w-4" />
-                  Ingest a document
-                </Link>
-              </div>
-            ) : (
-              <ul className="divide-y divide-white/[0.05]">
-                {docs.map((doc) => (
-                  <li key={doc.doc_id}>
-                    <Link
-                      href={`/documents/${encodeURIComponent(doc.doc_id)}`}
-                      className="flex items-center gap-3 px-5 py-3.5 transition hover:bg-white/[0.03] sm:px-6"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-[10px] font-semibold uppercase text-zinc-400">
-                        {fileExtension(doc.file_path).slice(0, 4)}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-zinc-100">{doc.file_path}</span>
-                          <StatusBadge status={doc.status} />
-                        </span>
-                        <span className="mt-0.5 block truncate font-mono text-[11px] text-zinc-500">
-                          {doc.doc_id} · {formatNumber(doc.chunks_count)} chunks · {formatChars(doc.content_length)}
-                          {doc.process_start_time ? ` · ${formatTimestamp(doc.process_start_time)}` : ""}
-                        </span>
-                      </span>
-                      <span className="hidden shrink-0 text-[11px] text-zinc-500 sm:block">
-                        {doc.parse_engine || "—"}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
         </div>
 
         <div className="space-y-6">
@@ -261,13 +198,6 @@ export function Dashboard() {
                 <span className="flex items-center gap-2.5">
                   <IconUpload className="h-4 w-4 text-emerald-300" />
                   Ingest text or upload a file
-                </span>
-                <span className="text-zinc-500">→</span>
-              </Link>
-              <Link href="/documents" className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 text-sm text-zinc-200 transition hover:border-emerald-400/25 hover:bg-emerald-400/[0.06]">
-                <span className="flex items-center gap-2.5">
-                  <IconLibrary className="h-4 w-4 text-emerald-300" />
-                  Browse document chunks
                 </span>
                 <span className="text-zinc-500">→</span>
               </Link>

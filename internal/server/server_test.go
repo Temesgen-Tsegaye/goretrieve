@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ func newTestServer(t *testing.T) (http.Handler, *rag.Engine, rag.Config) {
 	t.Helper()
 	cfg := rag.DefaultConfig()
 	cfg.Ingest.OutputDir = t.TempDir()
+	cfg.Ingest.OriginalDir = t.TempDir()
 	cfg.Embedding.Provider = "local"
 	cfg.Embedding.Dimension = 128
 	cfg.LLM.Enabled = false
@@ -74,33 +77,6 @@ func TestIngestRetrieveAndDeleteFlow(t *testing.T) {
 		t.Fatalf("ingest result = %+v", ingested)
 	}
 
-	rec = doJSON(t, h, http.MethodGet, "/api/documents", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("list status = %d", rec.Code)
-	}
-	var list struct {
-		Documents []rag.DocumentSummary `json:"documents"`
-		Count     int                   `json:"count"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
-		t.Fatal(err)
-	}
-	if list.Count != 1 || list.Documents[0].DocID != ingested.DocID {
-		t.Fatalf("documents = %+v", list)
-	}
-
-	rec = doJSON(t, h, http.MethodGet, "/api/documents/"+ingested.DocID, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("detail status = %d: %s", rec.Code, rec.Body.String())
-	}
-	var detail rag.DocumentDetail
-	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
-		t.Fatal(err)
-	}
-	if len(detail.Chunks) != ingested.Chunks {
-		t.Fatalf("detail chunks = %d, want %d", len(detail.Chunks), ingested.Chunks)
-	}
-
 	for _, mode := range []string{"keyword", "vector", "hybrid"} {
 		rec = doJSON(t, h, http.MethodPost, "/api/retrieve", map[string]any{
 			"query": "annual leave roll over",
@@ -152,18 +128,10 @@ func TestIngestRetrieveAndDeleteFlow(t *testing.T) {
 		t.Fatalf("bad mode status = %d, want 400", rec.Code)
 	}
 
-	rec = doJSON(t, h, http.MethodGet, "/api/documents/missing", nil)
+	// Library document APIs were removed.
+	rec = doJSON(t, h, http.MethodGet, "/api/documents", nil)
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("missing doc status = %d, want 404", rec.Code)
-	}
-
-	rec = doJSON(t, h, http.MethodDelete, "/api/documents/"+ingested.DocID, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("delete status = %d: %s", rec.Code, rec.Body.String())
-	}
-	rec = doJSON(t, h, http.MethodGet, "/api/documents/"+ingested.DocID, nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("detail after delete status = %d, want 404", rec.Code)
+		t.Fatalf("removed documents list status = %d, want 404", rec.Code)
 	}
 }
 
@@ -642,25 +610,6 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 		t.Fatalf("default ingest status = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "finance", nil)
-	var docs struct {
-		Documents []rag.DocumentSummary `json:"documents"`
-		Count     int                   `json:"count"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &docs); err != nil {
-		t.Fatal(err)
-	}
-	if docs.Count != 1 || docs.Documents[0].FilePath != "finance.txt" || docs.Documents[0].ProjectID != "finance" {
-		t.Fatalf("finance documents = %+v", docs)
-	}
-	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "", nil)
-	if err := json.Unmarshal(rec.Body.Bytes(), &docs); err != nil {
-		t.Fatal(err)
-	}
-	if docs.Count != 1 || docs.Documents[0].FilePath != "leave.txt" {
-		t.Fatalf("default documents = %+v", docs)
-	}
-
 	rec = doJSONProject(t, h, http.MethodPost, "/api/retrieve", "finance", map[string]any{
 		"query": "quarterly budget invoices receipts",
 		"mode":  "keyword",
@@ -680,11 +629,6 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	if len(res.Hits) == 0 || res.Hits[0].DocID != ingested.DocID {
 		t.Fatalf("finance retrieve hits = %+v", res.Hits)
 	}
-	rec = doJSONProject(t, h, http.MethodGet, "/api/documents/"+ingested.DocID, "", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("finance doc visible in default status = %d, want 404", rec.Code)
-	}
-
 	// Routing/fallback is project-scoped too.
 	rec = doJSONProject(t, h, http.MethodPut, "/api/parser/routing", "finance", parser.RoutingConfig{
 		Default:  "advanced",
@@ -725,12 +669,319 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete finance status = %d: %s", rec.Code, rec.Body.String())
 	}
-	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "finance", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("documents after project delete status = %d, want 404: %s", rec.Code, rec.Body.String())
+}
+
+func TestIngestTraceAndSurgicalReplace(t *testing.T) {
+	h, eng, cfg := newTestServer(t)
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, err := zw.Create("docs/bad.docx")
+	if err != nil {
+		t.Fatal(err)
 	}
-	rec = doJSONProject(t, h, http.MethodGet, "/api/documents", "", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("default documents after finance delete status = %d: %s", rec.Code, rec.Body.String())
+	_, _ = w.Write([]byte("this is not a valid docx zip"))
+	w, err = zw.Create("docs/good.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("Safety training is mandatory for drivers."))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(zipBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("async", "1")
+	_ = mw.WriteField("strategy", "R")
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("async upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var job uploadJobSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	batchID := job.JobID
+
+	waitIngestStatus := func(want ...string) *rag.IngestDetail {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			getReq := httptest.NewRequest(http.MethodGet, "/api/ingests/"+batchID, nil)
+			getRec := httptest.NewRecorder()
+			h.ServeHTTP(getRec, getReq)
+			if getRec.Code != http.StatusOK {
+				t.Fatalf("get ingest status = %d: %s", getRec.Code, getRec.Body.String())
+			}
+			var detail rag.IngestDetail
+			if err := json.Unmarshal(getRec.Body.Bytes(), &detail); err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range want {
+				if detail.Status == w {
+					return &detail
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("ingest %s stayed in status %q, want %v: %+v", batchID, detail.Status, want, detail.Entries)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	detail := waitIngestStatus(rag.IngestStatusParsed, rag.IngestStatusParsedWithErrors)
+	if detail.Status != rag.IngestStatusParsedWithErrors {
+		t.Fatalf("detail status = %q, want parsed_with_errors", detail.Status)
+	}
+	if len(detail.Entries) != 2 {
+		t.Fatalf("entries = %+v, want 2", detail.Entries)
+	}
+	var failed *rag.IngestEntry
+	var parsedEntry *rag.IngestEntry
+	for i := range detail.Entries {
+		switch detail.Entries[i].Status {
+		case rag.IngestEntryFailed:
+			failed = &detail.Entries[i]
+		case rag.IngestEntryParsed:
+			parsedEntry = &detail.Entries[i]
+		}
+	}
+	if failed == nil || parsedEntry == nil {
+		t.Fatalf("entries = %+v, want one failed and one parsed", detail.Entries)
+	}
+	if failed.RelativePath != "docs/bad.docx" || failed.ID == "" {
+		t.Fatalf("failed entry = %+v", failed)
+	}
+	if parsedEntry.RelativePath != "docs/good.txt" || parsedEntry.DocID == "" {
+		t.Fatalf("parsed entry = %+v", parsedEntry)
+	}
+
+	// Batch list should include the persisted ingest record.
+	listReq := httptest.NewRequest(http.MethodGet, "/api/ingests", nil)
+	listRec := httptest.NewRecorder()
+	h.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list ingests status = %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var listed struct {
+		Ingests []rag.IngestBatch `json:"ingests"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, b := range listed.Ingests {
+		if b.ID == batchID && b.Kind == "zip" && b.Name == "bundle.zip" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ingest list missing %s: %+v", batchID, listed.Ingests)
+	}
+
+	// Partial success: chunking continues with the parsed entry even though one
+	// entry failed.
+	chunkBody := bytes.NewReader([]byte(`{"strategy":"R"}`))
+	chunkReq := httptest.NewRequest(http.MethodPost, "/api/ingests/"+batchID+"/chunk", chunkBody)
+	chunkReq.Header.Set("Content-Type", "application/json")
+	chunkRec := httptest.NewRecorder()
+	h.ServeHTTP(chunkRec, chunkReq)
+	if chunkRec.Code != http.StatusAccepted {
+		t.Fatalf("chunk status = %d: %s", chunkRec.Code, chunkRec.Body.String())
+	}
+	detail = waitIngestStatus(rag.IngestStatusCompleted, rag.IngestStatusCompletedWithError)
+	if detail.Status != rag.IngestStatusCompletedWithError || detail.FailedEntries != 1 || detail.ChunkedEntries != 1 {
+		t.Fatalf("chunked batch = %+v", detail.IngestBatch)
+	}
+
+	// Replace the failed entry surgically.
+	var replBody bytes.Buffer
+	rmw := multipart.NewWriter(&replBody)
+	rfw, err := rmw.CreateFormFile("file", "fixed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = rfw.Write([]byte("Replacement safety handbook for all drivers."))
+	_ = rmw.Close()
+	replaceReq := httptest.NewRequest(http.MethodPost, "/api/ingests/"+batchID+"/entries/"+failed.ID+"/replace", &replBody)
+	replaceReq.Header.Set("Content-Type", rmw.FormDataContentType())
+	replaceRec := httptest.NewRecorder()
+	h.ServeHTTP(replaceRec, replaceReq)
+	if replaceRec.Code != http.StatusOK {
+		t.Fatalf("replace status = %d: %s", replaceRec.Code, replaceRec.Body.String())
+	}
+	var replaced rag.IngestDetail
+	if err := json.Unmarshal(replaceRec.Body.Bytes(), &replaced); err != nil {
+		t.Fatal(err)
+	}
+	if replaced.Status != rag.IngestStatusCompleted || replaced.FailedEntries != 0 || replaced.ChunkedEntries != 2 {
+		t.Fatalf("replaced batch = %+v", replaced.IngestBatch)
+	}
+	var replacedEntry *rag.IngestEntry
+	for i := range replaced.Entries {
+		if replaced.Entries[i].ID == failed.ID {
+			replacedEntry = &replaced.Entries[i]
+		}
+	}
+	if replacedEntry == nil || replacedEntry.Status != rag.IngestEntryPassed || replacedEntry.DocID == "" {
+		t.Fatalf("replaced entry = %+v", replacedEntry)
+	}
+	if replacedEntry.Error != "" || replacedEntry.ReplacementPath == "" || !strings.Contains(replacedEntry.ReplacementPath, "replacements") {
+		t.Fatalf("replaced entry paths/error = %+v", replacedEntry)
+	}
+	contentPath := filepath.Join(replacedEntry.ExtractedPath, "content.jsonl")
+	if data, err := os.ReadFile(contentPath); err != nil {
+		t.Fatalf("read replaced content: %v", err)
+	} else if !strings.Contains(string(data), "Replacement safety handbook") {
+		t.Fatalf("replaced content not overwritten: %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Ingest.OutputDir, "default", "bundle", "docs", "bad.docx")); err != nil {
+		t.Fatalf("mirrored output dir missing after replace: %v", err)
+	}
+	// Original download endpoint serves the preserved source bytes.
+	dlReq := httptest.NewRequest(http.MethodGet, "/api/ingests/"+batchID+"/entries/"+parsedEntry.ID+"/download", nil)
+	dlRec := httptest.NewRecorder()
+	h.ServeHTTP(dlRec, dlReq)
+	if dlRec.Code != http.StatusOK || !strings.Contains(dlRec.Body.String(), "Safety training is mandatory") {
+		t.Fatalf("original download = %d: %s", dlRec.Code, dlRec.Body.String())
+	}
+	dlReq = httptest.NewRequest(http.MethodGet, "/api/ingests/"+batchID+"/entries/"+failed.ID+"/download", nil)
+	dlRec = httptest.NewRecorder()
+	h.ServeHTTP(dlRec, dlReq)
+	if dlRec.Code != http.StatusOK || !strings.Contains(dlRec.Body.String(), "Replacement safety handbook") {
+		t.Fatalf("replacement download = %d: %s", dlRec.Code, dlRec.Body.String())
+	}
+	// Chunked replacement document should be retrievable/searchable.
+	docDetail, err := eng.GetDocument(t.Context(), replacedEntry.DocID)
+	if err != nil || len(docDetail.Chunks) == 0 || !strings.Contains(docDetail.Chunks[0].Content, "Replacement safety handbook") {
+		t.Fatalf("replacement document = %+v, err=%v", docDetail, err)
+	}
+
+	// Successful entries can also be updated by uploading a new file.
+	var updateBody bytes.Buffer
+	umw := multipart.NewWriter(&updateBody)
+	ufw, err := umw.CreateFormFile("file", "updated_policy.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = ufw.Write([]byte("# Updated Policy\n\nAll drivers must complete refreshed safety training."))
+	_ = umw.Close()
+	updateReq := httptest.NewRequest(http.MethodPost, "/api/ingests/"+batchID+"/entries/"+parsedEntry.ID+"/replace", &updateBody)
+	updateReq.Header.Set("Content-Type", umw.FormDataContentType())
+	updateRec := httptest.NewRecorder()
+	h.ServeHTTP(updateRec, updateReq)
+	if updateRec.Code != http.StatusOK {
+		t.Fatalf("update successful entry status = %d: %s", updateRec.Code, updateRec.Body.String())
+	}
+	var updated rag.IngestDetail
+	if err := json.Unmarshal(updateRec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	var updatedEntry *rag.IngestEntry
+	for i := range updated.Entries {
+		if updated.Entries[i].ID == parsedEntry.ID {
+			updatedEntry = &updated.Entries[i]
+		}
+	}
+	if updatedEntry == nil || updatedEntry.Status != rag.IngestEntryPassed || updatedEntry.Name != "updated_policy.md" {
+		t.Fatalf("updated successful entry = %+v", updatedEntry)
+	}
+	if updatedEntry.RelativePath != "docs/updated_policy.md" || updatedEntry.File != "bundle.zip!docs/updated_policy.md" {
+		t.Fatalf("updated successful entry paths = %+v", updatedEntry)
+	}
+	docDetail, err = eng.GetDocument(t.Context(), updatedEntry.DocID)
+	if err != nil || len(docDetail.Chunks) == 0 || !strings.Contains(docDetail.Chunks[0].Content, "refreshed safety training") {
+		t.Fatalf("updated document = %+v, err=%v", docDetail, err)
+	}
+}
+
+func TestUploadPreservesOriginalAndMirrorsZipFolders(t *testing.T) {
+	h, _, cfg := newTestServer(t)
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	entries := []struct{ name, body string }{
+		{"messy/docs/report.txt", "Quarterly revenue was ETB 48.2 million.\n"},
+		{"messy/docs/readme.md", "# Readme\n\nNested folder file.\n"},
+	}
+	for _, e := range entries {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(zipBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("strategy", "R")
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("zip upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	origPath := filepath.Join(cfg.Ingest.OriginalDir, "default", "bundle.zip")
+	saved, err := os.ReadFile(origPath)
+	if err != nil {
+		t.Fatalf("preserved original missing at %s: %v", origPath, err)
+	}
+	if !bytes.Equal(saved, zipBuf.Bytes()) {
+		t.Fatalf("preserved original bytes differ")
+	}
+
+	wantDoc := filepath.Join(cfg.Ingest.OutputDir, "default", "bundle", "messy", "docs", "report.txt")
+	for _, name := range []string{"content.jsonl", "meta.json", "parsed/blocks.jsonl", "parsed/meta.json"} {
+		if _, err := os.Stat(filepath.Join(wantDoc, filepath.FromSlash(name))); err != nil {
+			t.Errorf("mirrored extracted file missing at %s: %v", filepath.Join(wantDoc, name), err)
+		}
+	}
+	metaBytes, err := os.ReadFile(filepath.Join(wantDoc, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Path  string         `json:"path"`
+		Extra map[string]any `json:"extra"`
+	}
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Path != origPath+"!messy/docs/report.txt" {
+		t.Errorf("meta path = %q, want preserved original path", meta.Path)
+	}
+	if archive, _ := meta.Extra["archive"].(string); archive != origPath {
+		t.Errorf("meta archive = %q, want %q", archive, origPath)
 	}
 }

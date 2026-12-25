@@ -4,6 +4,7 @@ package rag
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -92,10 +93,11 @@ type LLMConfig struct {
 	SystemPrompt   string `yaml:"system_prompt" json:"-"`
 }
 
-// IngestConfig configures parser output locations.
+// IngestConfig configures parser output and original-upload locations.
 type IngestConfig struct {
-	OutputDir string `yaml:"output_dir" json:"output_dir"`
-	Workers   int    `yaml:"workers" json:"workers"`
+	OutputDir   string `yaml:"output_dir" json:"output_dir"`
+	OriginalDir string `yaml:"original_dir" json:"original_dir"`
+	Workers     int    `yaml:"workers" json:"workers"`
 }
 
 // DefaultConfig returns the built-in configuration. Local settings work
@@ -294,6 +296,11 @@ func (c *Config) Normalize() {
 
 	if strings.TrimSpace(c.Ingest.OutputDir) == "" {
 		c.Ingest.OutputDir = d.Ingest.OutputDir
+	}
+	if strings.TrimSpace(c.Ingest.OriginalDir) == "" {
+		// Default to a sibling of the extracted-output directory: data/extracted
+		// -> data/originals, keeping test/temp output directories isolated.
+		c.Ingest.OriginalDir = filepath.Join(filepath.Dir(filepath.Clean(c.Ingest.OutputDir)), "originals")
 	}
 	if c.Ingest.Workers < 1 {
 		c.Ingest.Workers = 1
