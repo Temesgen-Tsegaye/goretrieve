@@ -174,6 +174,31 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			c.JSON(http.StatusOK, detail)
 		})
+		api.DELETE("/ingests/:id", func(c *gin.Context) {
+			id := c.Param("id")
+			if err := engine.DeleteIngestBatch(c.Request.Context(), id, requestProjectID(c)); err != nil {
+				failLookup(c, err)
+				return
+			}
+			jobs.remove(id)
+			c.JSON(http.StatusOK, gin.H{"deleted": id})
+		})
+		api.DELETE("/ingests/:id/entries/:entryId", func(c *gin.Context) {
+			id := c.Param("id")
+			entryID := c.Param("entryId")
+			batchDeleted, detail, err := engine.DeleteIngestEntry(c.Request.Context(), id, entryID, requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			if batchDeleted {
+				jobs.remove(id)
+				c.JSON(http.StatusOK, gin.H{"deleted": entryID, "batch_deleted": true})
+				return
+			}
+			jobs.refreshFromDetail(detail)
+			c.JSON(http.StatusOK, gin.H{"deleted": entryID, "batch_deleted": false, "detail": detail})
+		})
 		api.GET("/ingests/:id/entries/:entryId/download", func(c *gin.Context) {
 			data, filename, err := engine.ReadIngestEntryOriginal(c.Request.Context(), c.Param("id"), c.Param("entryId"), requestProjectID(c))
 			if err != nil {

@@ -801,6 +801,18 @@ func (s *uploadJobStore) adopt(detail *rag.IngestDetail) uploadJobSnapshot {
 	return s.snapshotLocked(job)
 }
 
+func (s *uploadJobStore) remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.jobs, id)
+	for i, existing := range s.order {
+		if existing == id {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+}
+
 // refreshFromDetail updates the in-memory cache after an external persistent
 // update (for example a surgical replacement performed by the engine).
 func (s *uploadJobStore) refreshFromDetail(detail *rag.IngestDetail) {

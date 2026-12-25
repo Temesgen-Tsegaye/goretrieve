@@ -39,7 +39,7 @@ func (a *Advanced) parseMail(ctx context.Context, req parser.ParseRequest, sink 
 	} else {
 		msg, rerr := mail.ReadMessage(bufio.NewReaderSize(f, 64*1024))
 		if rerr != nil {
-			return nil, fmt.Errorf("advanced: read email: %w", rerr)
+			return nil, fmt.Errorf("parser: read email: %w", rerr)
 		}
 		err = a.emitMailMessage(ctx, e, msg, "eml")
 	}

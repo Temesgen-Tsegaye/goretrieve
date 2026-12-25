@@ -55,28 +55,28 @@ func TestExtensionOf(t *testing.T) {
 
 func TestResolvePrecedence(t *testing.T) {
 	cfg := doclingCfg()
-	cfg.Routing[".txt"] = "advanced"
+	cfg.Routing[".txt"] = "parser"
 	reg := mustRegistry(t, cfg)
 
 	// Per-file override wins over batch override and routing.
 	sel, err := reg.Resolve("a.txt", SelectOptions{
-		Parser:  "advanced",
-		PerFile: map[string]string{"a.txt": "basic"},
+		Parser:  "parser",
+		PerFile: map[string]string{"a.txt": "parser"},
 	})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "basic" || sel.Reason != "per-file override" {
-		t.Fatalf("got %q (%s), want basic (per-file override)", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "per-file override" {
+		t.Fatalf("got %q (%s), want parser (per-file override)", sel.Parser, sel.Reason)
 	}
 
 	// Batch override wins over routing.
-	sel, err = reg.Resolve("a.txt", SelectOptions{Parser: "basic"})
+	sel, err = reg.Resolve("a.txt", SelectOptions{Parser: "parser"})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "basic" || sel.Reason != "explicit batch override" {
-		t.Fatalf("got %q (%s), want basic (explicit batch override)", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "explicit batch override" {
+		t.Fatalf("got %q (%s), want parser (explicit batch override)", sel.Parser, sel.Reason)
 	}
 
 	// "auto" defers to extension routing.
@@ -84,8 +84,8 @@ func TestResolvePrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "extension routing" {
-		t.Fatalf("got %q (%s), want advanced (extension routing)", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "extension routing" {
+		t.Fatalf("got %q (%s), want parser (extension routing)", sel.Parser, sel.Reason)
 	}
 }
 
@@ -95,14 +95,14 @@ func TestResolveDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "basic" || sel.Reason != "default parser" {
-		t.Fatalf("got %q (%s), want basic (default parser)", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "default parser" {
+		t.Fatalf("got %q (%s), want parser (default parser)", sel.Parser, sel.Reason)
 	}
 }
 
 func TestResolveUnsupported(t *testing.T) {
 	reg := mustRegistry(t, doclingCfg())
-	_, err := reg.Resolve("image.png", SelectOptions{Parser: "basic"})
+	_, err := reg.Resolve("image.png", SelectOptions{Parser: "parser"})
 	if !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("want ErrUnsupported, got %v", err)
 	}
@@ -126,36 +126,36 @@ func TestResolveUnknownParser(t *testing.T) {
 }
 
 func TestResolveFallbackEnabled(t *testing.T) {
-	cfg := Default() // docling unavailable; default is basic
-	cfg.Default = "advanced"
+	cfg := Default() // docling unavailable; default is parser
+	cfg.Default = "parser"
 	cfg.Fallback.Enabled = true
 	reg := mustRegistry(t, cfg)
 
-	// .pdf routes to docling (unavailable) -> falls back to default advanced.
+	// .pdf routes to docling (unavailable) -> falls back to default parser.
 	sel, err := reg.Resolve("report.pdf", SelectOptions{})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "default parser (fallback)" {
-		t.Fatalf("got %q (%s), want advanced (default parser (fallback))", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "default parser (fallback)" {
+		t.Fatalf("got %q (%s), want parser (default parser (fallback))", sel.Parser, sel.Reason)
 	}
 
 	// Batch override to docling (unsupported for .txt) -> falls back to routing.
 	cfg2 := doclingCfg()
-	cfg2.Routing[".txt"] = "advanced"
+	cfg2.Routing[".txt"] = "parser"
 	cfg2.Fallback.Enabled = true
 	reg2 := mustRegistry(t, cfg2)
 	sel, err = reg2.Resolve("a.txt", SelectOptions{Parser: "docling"})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "extension routing (fallback)" {
-		t.Fatalf("got %q (%s), want advanced (extension routing (fallback))", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "extension routing (fallback)" {
+		t.Fatalf("got %q (%s), want parser (extension routing (fallback))", sel.Parser, sel.Reason)
 	}
 }
 
 func TestResolveFallbackReachesCompatibleLocalParser(t *testing.T) {
-	cfg := Default() // docling unavailable, default basic (text-only)
+	cfg := Default() // docling unavailable, default parser (text-only)
 	cfg.Fallback.Enabled = true
 	reg := mustRegistry(t, cfg)
 
@@ -163,8 +163,8 @@ func TestResolveFallbackReachesCompatibleLocalParser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "compatible parser (fallback)" {
-		t.Fatalf("got %q (%s), want advanced (compatible parser (fallback))", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "default parser (fallback)" {
+		t.Fatalf("got %q (%s), want parser (default parser (fallback))", sel.Parser, sel.Reason)
 	}
 
 	cfg.Fallback.Enabled = false
@@ -191,8 +191,8 @@ func TestPlan(t *testing.T) {
 	}
 	want := []struct{ parser, reason string }{
 		{"docling", "extension routing"},
-		{"advanced", "extension routing"},
-		{"basic", "default parser"},
+		{"parser", "extension routing"},
+		{"parser", "default parser"},
 	}
 	for i, w := range want {
 		if got[i].Parser != w.parser || got[i].Reason != w.reason {
@@ -216,7 +216,7 @@ func TestResolveIgnoresFilenameHint(t *testing.T) {
 	reg := mustRegistry(t, doclingCfg())
 	// A bracketed engine name is just part of the filename now; .pdf follows
 	// the configured extension routing.
-	sel, err := reg.Resolve("report.[advanced].pdf", SelectOptions{})
+	sel, err := reg.Resolve("report.[parser].pdf", SelectOptions{})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -228,18 +228,18 @@ func TestResolveIgnoresFilenameHint(t *testing.T) {
 func TestResolveOrderedRules(t *testing.T) {
 	cfg := doclingCfg()
 	cfg.Rules = []string{
-		"doc*:advanced",
-		"pdf:advanced",
-		"*:basic",
+		"doc*:parser",
+		"pdf:parser",
+		"*:parser",
 	}
 	reg := mustRegistry(t, cfg)
 
 	cases := []struct {
 		file, parser, reason string
 	}{
-		{"report.docx", "advanced", "routing rule"},
-		{"report.pdf", "advanced", "routing rule"},
-		{"notes.txt", "basic", "routing rule"},
+		{"report.docx", "parser", "routing rule"},
+		{"report.pdf", "parser", "routing rule"},
+		{"notes.txt", "parser", "routing rule"},
 	}
 	for _, c := range cases {
 		sel, err := reg.Resolve(c.file, SelectOptions{})
@@ -255,7 +255,7 @@ func TestResolveOrderedRules(t *testing.T) {
 
 func TestResolveRuleOrderAndFallback(t *testing.T) {
 	cfg := doclingCfg()
-	cfg.Rules = []string{"pdf:docling", "pdf:advanced", "*:basic"}
+	cfg.Rules = []string{"pdf:docling", "pdf:parser", "*:parser"}
 	reg := mustRegistry(t, cfg)
 
 	sel, err := reg.Resolve("report.pdf", SelectOptions{})
@@ -279,7 +279,7 @@ func TestResolveRuleOrderAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if sel.Parser != "advanced" || sel.Reason != "routing rule (fallback)" {
-		t.Fatalf("got %q (%s), want advanced (routing rule (fallback))", sel.Parser, sel.Reason)
+	if sel.Parser != "parser" || sel.Reason != "routing rule (fallback)" {
+		t.Fatalf("got %q (%s), want parser (routing rule (fallback))", sel.Parser, sel.Reason)
 	}
 }

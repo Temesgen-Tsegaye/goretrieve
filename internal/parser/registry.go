@@ -22,6 +22,16 @@ type routingRule struct {
 	engine  string
 }
 
+func normalizeEngineName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch name {
+	case "basic", "advanced":
+		return "parser"
+	default:
+		return name
+	}
+}
+
 func compileRules(specs []string) []routingRule {
 	out := make([]routingRule, 0, len(specs))
 	for _, spec := range specs {
@@ -30,7 +40,7 @@ func compileRules(specs []string) []routingRule {
 			continue
 		}
 		pattern = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pattern)), ".")
-		engine = strings.ToLower(strings.TrimSpace(engine))
+		engine = normalizeEngineName(engine)
 		if pattern == "" || engine == "" {
 			continue
 		}
@@ -340,9 +350,9 @@ func (c Config) RoutingConfig() RoutingConfig {
 // normaliseRouting normalises user-supplied routing settings without mutating
 // unrelated parser configuration.
 func normalizeRouting(rc RoutingConfig) RoutingConfig {
-	rc.Default = strings.ToLower(strings.TrimSpace(rc.Default))
+	rc.Default = normalizeEngineName(rc.Default)
 	if rc.Default == "" {
-		rc.Default = "basic"
+		rc.Default = "parser"
 	}
 	norm := make(map[string]string, len(rc.Routing))
 	for k, v := range rc.Routing {
@@ -353,15 +363,19 @@ func normalizeRouting(rc RoutingConfig) RoutingConfig {
 		if !strings.HasPrefix(k, ".") {
 			k = "." + k
 		}
-		norm[k] = strings.ToLower(strings.TrimSpace(v))
+		norm[k] = normalizeEngineName(v)
 	}
 	rc.Routing = norm
 	rules := make([]string, 0, len(rc.Rules))
 	for _, rule := range rc.Rules {
 		rule = strings.TrimSpace(rule)
-		if rule != "" {
-			rules = append(rules, rule)
+		if rule == "" {
+			continue
 		}
+		if pattern, engine, ok := strings.Cut(rule, ":"); ok {
+			rule = strings.TrimSpace(pattern) + ":" + normalizeEngineName(engine)
+		}
+		rules = append(rules, rule)
 	}
 	rc.Rules = rules
 	return rc
@@ -405,7 +419,7 @@ func (r *Registry) validateRoutingLocked(rc RoutingConfig) error {
 			return fmt.Errorf("parser routing: invalid rule %q (want pattern:engine)", spec)
 		}
 		pattern = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pattern)), ".")
-		engine = strings.ToLower(strings.TrimSpace(engine))
+		engine = normalizeEngineName(engine)
 		if pattern == "" || engine == "" {
 			return fmt.Errorf("parser routing: invalid rule %q (want pattern:engine)", spec)
 		}

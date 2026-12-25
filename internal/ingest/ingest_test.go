@@ -97,7 +97,7 @@ func TestRunWritesJSONLAndMetadata(t *testing.T) {
 		t.Fatalf("results = %d", len(results))
 	}
 
-	if results[0].Parser != "basic" || results[0].Blocks != 2 {
+	if results[0].Parser != "parser" || results[0].Blocks != 2 {
 		t.Errorf("txt result = %+v", results[0])
 	}
 	docDir := filepath.Join(out, results[0].DocID)
@@ -111,11 +111,11 @@ func TestRunWritesJSONLAndMetadata(t *testing.T) {
 		t.Errorf("txt blocks = %+v", blocks)
 	}
 	meta := readMeta(t, results[0].MetadataPath)
-	if meta.Engine != "basic" || meta.ParseFormat != "raw" {
+	if meta.Engine != "parser" || meta.ParseFormat != "raw" {
 		t.Errorf("txt meta = %+v", meta)
 	}
 
-	if results[1].Parser != "advanced" || results[1].Blocks != 2 {
+	if results[1].Parser != "parser" || results[1].Blocks != 2 {
 		t.Errorf("md result = %+v", results[1])
 	}
 	blocks = readBlocks(t, results[1].Output)
@@ -123,7 +123,7 @@ func TestRunWritesJSONLAndMetadata(t *testing.T) {
 		t.Errorf("md blocks = %+v", blocks)
 	}
 	meta = readMeta(t, results[1].MetadataPath)
-	if meta.Engine != "advanced" || meta.ParseFormat != "structured" {
+	if meta.Engine != "parser" || meta.ParseFormat != "structured" {
 		t.Errorf("md meta = %+v", meta)
 	}
 
@@ -227,7 +227,7 @@ func TestDocWriterEquationSidecar(t *testing.T) {
 	if err := w.commit(&document.Metadata{
 		DocID:       "doc_eq",
 		Path:        "paper.docx",
-		Engine:      "advanced",
+		Engine:      "parser",
 		ParseFormat: "structured",
 	}); err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestRunDryRun(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("results = %d", len(results))
 	}
-	if results[0].Parser != "basic" || results[0].Reason != "default parser" {
+	if results[0].Parser != "parser" || results[0].Reason != "default parser" {
 		t.Errorf("txt plan = %+v", results[0])
 	}
 	if !errors.Is(results[1].Err, parser.ErrUnavailable) {
@@ -488,7 +488,7 @@ func TestRunConvertsLegacyWithOriginalProvenance(t *testing.T) {
 	if fc.calls != 1 {
 		t.Errorf("converter calls = %d", fc.calls)
 	}
-	if results[0].Parser != "advanced" || results[0].ConvertedFrom != src {
+	if results[0].Parser != "parser" || results[0].ConvertedFrom != src {
 		t.Errorf("result = %+v", results[0])
 	}
 	if !strings.Contains(results[0].Reason, "converted from .doc") {
@@ -503,7 +503,7 @@ func TestRunConvertsLegacyWithOriginalProvenance(t *testing.T) {
 		t.Errorf("block provenance = %q, %q; want %q", blocks[0].Source.Path, blocks[1].Source.Path, src)
 	}
 	meta := readMeta(t, results[0].MetadataPath)
-	if meta.Path != src || meta.Engine != "advanced" {
+	if meta.Path != src || meta.Engine != "parser" {
 		t.Errorf("meta = %+v", meta)
 	}
 	if !fc.cleaned {
@@ -546,7 +546,7 @@ func TestRunDoesNotConvertModernFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if results[0].Err != nil || results[0].Parser != "basic" {
+	if results[0].Err != nil || results[0].Parser != "parser" {
 		t.Fatalf("result = %+v", results[0])
 	}
 	if fc.calls != 0 {
@@ -567,7 +567,7 @@ func TestRunDryRunPlansLegacyConversion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if results[0].Parser != "advanced" || !strings.Contains(results[0].Reason, "will convert from .doc") {
+	if results[0].Parser != "parser" || !strings.Contains(results[0].Reason, "will convert from .doc") {
 		t.Errorf("plan = %+v", results[0])
 	}
 	if fc.calls != 0 {

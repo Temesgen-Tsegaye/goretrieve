@@ -36,7 +36,7 @@ func New(limits parser.LimitsConfig) *Advanced {
 // Parse implements parser.Parser.
 func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink) (*document.Metadata, error) {
 	if sink == nil {
-		return nil, errors.New("advanced: nil sink")
+		return nil, errors.New("parser: nil sink")
 	}
 	ext, err := parser.ExtensionOf(req.FilePath)
 	if err != nil {
@@ -59,7 +59,7 @@ func (a *Advanced) Parse(ctx context.Context, req parser.ParseRequest, sink pars
 	case parser.BasicSupports(ext):
 		return a.parseRaw(ctx, req, sink)
 	default:
-		return nil, &parser.UnsupportedError{Parser: "advanced", Ext: ext, Path: req.FilePath}
+		return nil, &parser.UnsupportedError{Parser: "parser", Ext: ext, Path: req.FilePath}
 	}
 }
 
@@ -97,7 +97,7 @@ func (a *Advanced) parseLibrary(ctx context.Context, req parser.ParseRequest, si
 		if ext == "pdf" && strings.Contains(err.Error(), "content is empty") {
 			return nil, &parser.NoTextError{Path: req.FilePath, Format: "pdf"}
 		}
-		return nil, fmt.Errorf("advanced: %s: %w", req.FilePath, err)
+		return nil, fmt.Errorf("parser: %s: %w", req.FilePath, err)
 	}
 	items := gd.ToContentList(doc, "goretrieve")
 	if hidden := invisiblePages(doc); len(hidden) > 0 {
@@ -129,7 +129,7 @@ func (a *Advanced) parseLibrary(ctx context.Context, req parser.ParseRequest, si
 	return &document.Metadata{
 		DocID:       req.DocID,
 		Path:        req.OriginalPath(),
-		Engine:      "advanced",
+		Engine:      "parser",
 		ParseFormat: "structured",
 		PageCount:   pages,
 		CharCount:   e.charCount,
@@ -259,7 +259,7 @@ func (s relabelSink) WriteBlock(ctx context.Context, b document.ContentBlock) er
 	if b.Source == nil {
 		b.Source = &document.SourceRef{}
 	}
-	b.Source.Engine = "advanced"
+	b.Source.Engine = "parser"
 	return s.inner.WriteBlock(ctx, b)
 }
 
@@ -268,7 +268,7 @@ func (s relabelSink) WriteBlock(ctx context.Context, b document.ContentBlock) er
 func (a *Advanced) parseRaw(ctx context.Context, req parser.ParseRequest, sink parser.BlockSink) (*document.Metadata, error) {
 	meta, err := a.basic.Parse(ctx, req, relabelSink{inner: sink})
 	if meta != nil {
-		meta.Engine = "advanced"
+		meta.Engine = "parser"
 	}
 	return meta, err
 }

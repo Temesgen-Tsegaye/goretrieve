@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { IconAlert, IconArrowLeft, IconFile, IconLayers, IconRefresh, IconUpload } from "@/components/icons";
+import { IconAlert, IconArrowLeft, IconFile, IconLayers, IconRefresh, IconTrash, IconUpload } from "@/components/icons";
 import { IngestCanvas, ReplaceEntryDialog } from "@/components/ingest-canvas";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, type IngestDetail, type IngestEntry } from "@/lib/api";
 import { formatDuration, formatNumber, formatTimestamp } from "@/lib/format";
@@ -51,6 +52,7 @@ function chunkState(entry: IngestEntry): string {
 
 export function IngestDetailView() {
   const params = useParams();
+  const router = useRouter();
   const rawId = params?.id;
   const rawParam = Array.isArray(rawId) ? rawId[0] : (rawId ?? "");
   let id = rawParam;
@@ -66,6 +68,11 @@ export function IngestDetailView() {
   const [replacing, setReplacing] = useState<IngestEntry | null>(null);
   const [chunking, setChunking] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: "entry"; entry: IngestEntry } | { kind: "batch" } | null
+  >(null);
   const [view, setView] = useState<"tree" | "table">("table");
 
   const load = useCallback(async () => {
@@ -152,6 +159,50 @@ export function IngestDetailView() {
     }
   }
 
+  function deleteEntry(entry: IngestEntry) {
+    if (!detail || !entry.id) return;
+    setPendingDelete({ kind: "entry", entry });
+  }
+
+  async function performDeleteEntry(entry: IngestEntry) {
+    if (!detail || !entry.id) return;
+    setDeletingEntry(entry.id);
+    setError(null);
+    try {
+      const res = await api.deleteIngestEntry(detail.id, entry.id);
+      if (res.batch_deleted) {
+        router.push("/ingest");
+        return;
+      }
+      if (res.detail) setDetail(res.detail);
+      else await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeletingEntry(null);
+      setPendingDelete(null);
+    }
+  }
+
+  function deleteBatch() {
+    if (!detail) return;
+    setPendingDelete({ kind: "batch" });
+  }
+
+  async function performDeleteBatch() {
+    if (!detail) return;
+    setDeletingBatch(true);
+    setError(null);
+    try {
+      await api.deleteIngest(detail.id);
+      router.push("/ingest");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+      setDeletingBatch(false);
+      setPendingDelete(null);
+    }
+  }
+
   if (loading && !detail) {
     return (
       <div className="space-y-5">
@@ -214,6 +265,19 @@ export function IngestDetailView() {
                 {failed.length > 0 ? ` (${formatNumber(failed.length)} failed stay pending)` : ""}
               </button>
             ) : null}
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => void deleteBatch()}
+              disabled={deletingBatch}
+            >
+              {deletingBatch ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-300" />
+              ) : (
+                <IconTrash className="h-4 w-4" />
+              )}
+              Delete ingest
+            </button>
             <Link href="/ingest" className="btn btn-primary">
               <IconUpload className="h-4 w-4" />
               New ingest
@@ -271,6 +335,7 @@ export function IngestDetailView() {
               batchId={detail.id}
               batchName={detail.name}
               entries={entries}
+              onDeleteEntry={deleteEntry}
               onRefresh={async (next) => {
                 if (next) setDetail(next);
                 else await load();
@@ -374,6 +439,22 @@ export function IngestDetailView() {
                           {chunking ? "Chunking…" : "Chunk"}
                         </button>
                       ) : null}
+                      {entry.id ? (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${entryDisplayName(entry)}`}
+                          title="Delete entry"
+                          className="btn-ghost rounded-lg p-2 hover:bg-rose-500/10 hover:text-rose-300"
+                          disabled={deletingEntry === entry.id}
+                          onClick={() => void deleteEntry(entry)}
+                        >
+                          {deletingEntry === entry.id ? (
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-300" />
+                          ) : (
+                            <IconTrash className="h-4 w-4" />
+                          )}
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -395,6 +476,29 @@ export function IngestDetailView() {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === "batch"
+            ? `Delete ingest "${detail.name}"?`
+            : pendingDelete?.kind === "entry"
+              ? `Delete "${entryDisplayName(pendingDelete.entry)}"?`
+              : "Delete"
+        }
+        description={
+          pendingDelete?.kind === "batch"
+            ? "All extracted files, entries, original files and indexed chunks for this ingest will be permanently removed."
+            : "This entry's extracted files, entry record and indexed chunks will be permanently removed."
+        }
+        confirmLabel="Delete"
+        busy={deletingBatch || deletingEntry !== null}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete?.kind === "batch") return performDeleteBatch();
+          if (pendingDelete?.kind === "entry") return performDeleteEntry(pendingDelete.entry);
+        }}
+      />
     </div>
   );
 }

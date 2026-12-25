@@ -219,7 +219,7 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 	if item.Status != "processed" || item.Chunks == 0 {
 		t.Fatalf("upload result = %+v", item)
 	}
-	if item.ParseFormat != "lightrag" || item.ParseEngine != "advanced" {
+	if item.ParseFormat != "lightrag" || item.ParseEngine != "parser" {
 		t.Fatalf("parse provenance = %q/%q", item.ParseFormat, item.ParseEngine)
 	}
 	if item.ChunkMethod != "paragraph_semantic" {
@@ -551,10 +551,10 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParserRouting: %v", err)
 	}
-	if rc.Default != "basic" || len(rc.Routing) == 0 || rc.Fallback.Enabled {
+	if rc.Default != "parser" || len(rc.Routing) == 0 || rc.Fallback.Enabled {
 		t.Fatalf("initial routing = %+v", rc)
 	}
-	if len(engines) != 3 {
+	if len(engines) != 2 {
 		t.Fatalf("engines = %+v, want 3", engines)
 	}
 	for _, info := range engines {
@@ -564,39 +564,39 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	}
 
 	next := parser.RoutingConfig{
-		Default:  "advanced",
-		Routing:  map[string]string{".pdf": "advanced", "TXT": "basic"},
-		Rules:    []string{"doc*:advanced", "xls:advanced"},
+		Default:  "parser",
+		Routing:  map[string]string{".pdf": "parser", "TXT": "parser"},
+		Rules:    []string{"doc*:parser", "xls:parser"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}
 	updated, err := eng.UpdateParserRouting(ctx, next)
 	if err != nil {
 		t.Fatalf("UpdateParserRouting: %v", err)
 	}
-	if updated.Default != "advanced" || updated.Routing[".txt"] != "basic" ||
-		updated.Routing[".pdf"] != "advanced" || !updated.Fallback.Enabled || len(updated.Rules) != 2 {
+	if updated.Default != "parser" || updated.Routing[".txt"] != "parser" ||
+		updated.Routing[".pdf"] != "parser" || !updated.Fallback.Enabled || len(updated.Rules) != 2 {
 		t.Fatalf("updated routing = %+v", updated)
 	}
 	got, _, err := eng.ParserRouting(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Default != "advanced" || !got.Fallback.Enabled || got.Routing[".txt"] != "basic" {
+	if got.Default != "parser" || !got.Fallback.Enabled || got.Routing[".txt"] != "parser" {
 		t.Fatalf("active routing = %+v", got)
 	}
 	stored, ok, err := LoadParserRouting(ctx, eng.kv)
-	if err != nil || !ok || stored.Default != "advanced" || !stored.Fallback.Enabled {
+	if err != nil || !ok || stored.Default != "parser" || !stored.Fallback.Enabled {
 		t.Fatalf("stored routing = %+v ok=%v err=%v", stored, ok, err)
 	}
 
 	if _, err := eng.UpdateParserRouting(ctx, parser.RoutingConfig{
-		Default: "basic",
+		Default: "parser",
 		Routing: map[string]string{".txt": "bogus"},
 	}); err == nil {
 		t.Fatal("expected validation error for unknown engine")
 	}
 	got, _, _ = eng.ParserRouting(ctx)
-	if got.Routing[".txt"] != "basic" || got.Default != "advanced" {
+	if got.Routing[".txt"] != "parser" || got.Default != "parser" {
 		t.Fatalf("invalid update changed active routing: %+v", got)
 	}
 
@@ -604,7 +604,7 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResetParserRouting: %v", err)
 	}
-	if reset.Default != "basic" || reset.Fallback.Enabled || reset.Routing[".pdf"] != "docling" {
+	if reset.Default != "parser" || reset.Fallback.Enabled || reset.Routing[".pdf"] != "docling" {
 		t.Fatalf("reset routing = %+v", reset)
 	}
 	if _, ok, err := LoadParserRouting(ctx, eng.kv); err != nil || ok {
@@ -704,19 +704,19 @@ func TestProjectIsolationLifecycleAndRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	updatedRouting, err := eng.UpdateParserRouting(ctx, parser.RoutingConfig{
-		Default:  "advanced",
-		Routing:  map[string]string{".md": "basic"},
-		Rules:    []string{"doc*:advanced"},
+		Default:  "parser",
+		Routing:  map[string]string{".md": "parser"},
+		Rules:    []string{"doc*:parser"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}, "finance")
 	if err != nil {
 		t.Fatalf("UpdateParserRouting finance: %v", err)
 	}
-	if updatedRouting.Default != "advanced" || !updatedRouting.Fallback.Enabled {
+	if updatedRouting.Default != "parser" || !updatedRouting.Fallback.Enabled {
 		t.Fatalf("updated finance routing = %+v", updatedRouting)
 	}
 	gotFinanceRouting, _, err := eng.ParserRouting(ctx, "finance")
-	if err != nil || gotFinanceRouting.Default != "advanced" || gotFinanceRouting.Routing[".md"] != "basic" || len(gotFinanceRouting.Rules) != 1 {
+	if err != nil || gotFinanceRouting.Default != "parser" || gotFinanceRouting.Routing[".md"] != "parser" || len(gotFinanceRouting.Rules) != 1 {
 		t.Fatalf("finance routing = %+v, err=%v", gotFinanceRouting, err)
 	}
 	gotDefaultRouting, _, err := eng.ParserRouting(ctx, "default")
@@ -733,16 +733,16 @@ func TestProjectIsolationLifecycleAndRouting(t *testing.T) {
 	if err != nil || len(parsed.Documents) != 1 {
 		t.Fatalf("ParseFile finance = %+v, err=%v", parsed, err)
 	}
-	if parsed.Documents[0].ProjectID != "finance" || parsed.Documents[0].Parser != "basic" ||
+	if parsed.Documents[0].ProjectID != "finance" || parsed.Documents[0].Parser != "parser" ||
 		!strings.Contains(filepath.ToSlash(parsed.Documents[0].BlocksPath), "/finance/") {
-		t.Fatalf("parsed project doc = %+v, want basic parser and /finance/ path", parsed.Documents[0])
+		t.Fatalf("parsed project doc = %+v, want parser parser and /finance/ path", parsed.Documents[0])
 	}
 	if _, err := eng.ChunkParsedDocuments(ctx, parsed.Documents, IngestOptions{ProjectID: "finance", Strategy: "P"}); err != nil {
 		t.Fatalf("ChunkParsedDocuments finance: %v", err)
 	}
 	parsedDefault, err := eng.ParseFile(ctx, src, "route.md", IngestOptions{})
-	if err != nil || len(parsedDefault.Documents) != 1 || parsedDefault.Documents[0].Parser != "advanced" {
-		t.Fatalf("ParseFile default = %+v, err=%v, want advanced parser", parsedDefault, err)
+	if err != nil || len(parsedDefault.Documents) != 1 || parsedDefault.Documents[0].Parser != "parser" {
+		t.Fatalf("ParseFile default = %+v, err=%v, want parser parser", parsedDefault, err)
 	}
 
 	// Project update and deletion.

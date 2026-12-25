@@ -6,7 +6,6 @@ import (
 	"goretrieve/internal/ocr"
 	"goretrieve/internal/parser"
 	"goretrieve/internal/parser/advanced"
-	"goretrieve/internal/parser/basic"
 	"goretrieve/internal/parser/docling"
 )
 
@@ -19,11 +18,7 @@ func Build(cfg parser.Config) (*parser.Registry, error) {
 	}
 	for _, spec := range parser.BuiltinEngineSpecs(cfg) {
 		switch spec.Name {
-		case "basic":
-			spec.Factory = func() (parser.Parser, error) {
-				return basic.New(cfg.Limits), nil
-			}
-		case "advanced":
+		case "parser":
 			spec.Factory = func() (parser.Parser, error) {
 				return advanced.New(cfg.Limits), nil
 			}

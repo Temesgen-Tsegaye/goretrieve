@@ -86,28 +86,28 @@ type ConverterConfig struct {
 }
 
 // Default returns the recommended routing configuration. Text, code, config and
-// data formats fall through to the basic engine; structured formats use the
-// Go-native advanced engine; PDFs and images use Docling.
+// data formats fall through to the internal parser engine; PDFs and images use
+// Docling.
 func Default() Config {
 	return Config{
-		Default: "basic",
+		Default: "parser",
 		Routing: map[string]string{
-			".md":    "advanced",
-			".mdx":   "advanced",
-			".html":  "advanced",
-			".htm":   "advanced",
-			".xhtml": "advanced",
-			".csv":   "advanced",
-			".tsv":   "advanced",
-			".docx":  "advanced",
-			".odt":   "advanced",
-			".ods":   "advanced",
-			".odp":   "advanced",
-			".pptx":  "advanced",
-			".xlsx":  "advanced",
-			".epub":  "advanced",
-			".eml":   "advanced",
-			".mbox":  "advanced",
+			".md":    "parser",
+			".mdx":   "parser",
+			".html":  "parser",
+			".htm":   "parser",
+			".xhtml": "parser",
+			".csv":   "parser",
+			".tsv":   "parser",
+			".docx":  "parser",
+			".odt":   "parser",
+			".ods":   "parser",
+			".odp":   "parser",
+			".pptx":  "parser",
+			".xlsx":  "parser",
+			".epub":  "parser",
+			".eml":   "parser",
+			".mbox":  "parser",
 
 			".pdf":  "docling",
 			".png":  "docling",
@@ -121,9 +121,9 @@ func Default() Config {
 
 			// Legacy Office: .doc/.xls have a pure-Go library parser; .ppt/.rtf
 			// need Docling/LibreOffice or the optional local converter.
-			".doc": "advanced",
+			".doc": "parser",
 			".ppt": "docling",
-			".xls": "advanced",
+			".xls": "parser",
 			".rtf": "docling",
 		},
 		Fallback: FallbackConfig{Enabled: false},
@@ -180,9 +180,9 @@ func (c *Config) SetRoutingConfig(rc RoutingConfig) {
 // normalize lowercases keys/values and ensures routing keys carry a leading dot.
 func (c *Config) normalize() {
 	if strings.TrimSpace(c.Default) == "" {
-		c.Default = "basic"
+		c.Default = "parser"
 	}
-	c.Default = strings.ToLower(strings.TrimSpace(c.Default))
+	c.Default = normalizeEngineName(c.Default)
 
 	rc := normalizeRouting(RoutingConfig{
 		Default:  c.Default,

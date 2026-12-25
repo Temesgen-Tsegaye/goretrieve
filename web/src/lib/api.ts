@@ -358,6 +358,13 @@ export const api = {
     }),
   ingests: () => request<{ ingests: IngestBatch[]; count: number }>("/api/ingests"),
   ingest: (id: string) => request<IngestDetail>(`/api/ingests/${encodeURIComponent(id)}`),
+  deleteIngest: (id: string) =>
+    request<{ deleted: string }>(`/api/ingests/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteIngestEntry: (batchId: string, entryId: string) =>
+    request<{ deleted: string; batch_deleted?: boolean; detail?: IngestDetail }>(
+      `/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}`,
+      { method: "DELETE" },
+    ),
   chunkIngest: (id: string, payload: ChunkUploadPayload) =>
     request<unknown>(`/api/ingests/${encodeURIComponent(id)}/chunk`, {
       method: "POST",

@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { IconCheck, IconDatabase, IconRefresh, IconTrash } from "@/components/icons";
 import { useProject } from "@/components/project-provider";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, type ConfigInfo } from "@/lib/api";
 import { formatNumber, formatTimestamp } from "@/lib/format";
@@ -24,6 +25,7 @@ export function ProjectsView() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; label: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,14 +68,11 @@ export function ProjectsView() {
     }
   }
 
-  async function deleteProject(id: string, label: string) {
-    if (
-      !window.confirm(
-        `Delete project "${label}"? All documents, chunks, vectors, routing and extracted files in this project will be permanently removed.`,
-      )
-    ) {
-      return;
-    }
+  function deleteProject(id: string, label: string) {
+    setPendingDelete({ id, label });
+  }
+
+  async function performDeleteProject(id: string) {
     setDeleting(id);
     setError(null);
     setNotice(null);
@@ -86,6 +85,7 @@ export function ProjectsView() {
       setError(err instanceof Error ? err.message : "Failed to delete project");
     } finally {
       setDeleting(null);
+      setPendingDelete(null);
     }
   }
 
@@ -243,6 +243,18 @@ export function ProjectsView() {
           </ul>
         )}
       </section>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete ? `Delete project "${pendingDelete.label}"?` : "Delete project"}
+        description="All documents, chunks, vectors, routing, originals and extracted files in this project will be permanently removed."
+        confirmLabel="Delete project"
+        busy={deleting !== null}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) return performDeleteProject(pendingDelete.id);
+        }}
+      />
     </div>
   );
 }

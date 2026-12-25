@@ -10,10 +10,12 @@ import {
   IconLayers,
   IconRefresh,
   IconSearch,
+  IconTrash,
   IconUpload,
   IconX,
 } from "@/components/icons";
 import { useProject } from "@/components/project-provider";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { IngestCanvas } from "@/components/ingest-canvas";
 import { CopyButton, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import {
@@ -58,6 +60,11 @@ export function IngestView() {
   const [ingestsLoading, setIngestsLoading] = useState(true);
   const [ingestsError, setIngestsError] = useState<string | null>(null);
   const [chunkingIngest, setChunkingIngest] = useState<string | null>(null);
+  const [deletingIngest, setDeletingIngest] = useState<string | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: "ingest"; ingest: IngestBatch } | { kind: "entry"; entry: IngestEntry } | null
+  >(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("file");
@@ -146,6 +153,50 @@ export function IngestView() {
       setIngestsError(err instanceof Error ? err.message : "Chunking failed");
     } finally {
       setChunkingIngest(null);
+    }
+  }
+
+  function deleteIngest(ingest: IngestBatch) {
+    setPendingDelete({ kind: "ingest", ingest });
+  }
+
+  async function performDeleteIngest(ingest: IngestBatch) {
+    setDeletingIngest(ingest.id);
+    setIngestsError(null);
+    try {
+      await api.deleteIngest(ingest.id);
+      if (uploadJob?.job_id === ingest.id) resetIngestFlow();
+      await loadIngests();
+    } catch (err) {
+      setIngestsError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeletingIngest(null);
+      setPendingDelete(null);
+    }
+  }
+
+  function deleteUploadEntry(entry: IngestEntry) {
+    if (!uploadJob?.job_id || !entry.id) return;
+    setPendingDelete({ kind: "entry", entry });
+  }
+
+  async function performDeleteUploadEntry(entry: IngestEntry) {
+    if (!uploadJob?.job_id || !entry.id) return;
+    setDeletingEntry(entry.id);
+    try {
+      const res = await api.deleteIngestEntry(uploadJob.job_id, entry.id);
+      if (res.batch_deleted) {
+        resetIngestFlow();
+        setDrawerOpen(false);
+      } else {
+        await refreshCurrentUploadJob();
+      }
+      await loadIngests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeletingEntry(null);
+      setPendingDelete(null);
     }
   }
 
@@ -607,6 +658,20 @@ export function IngestView() {
                             <IconChevronRight className="h-3.5 w-3.5" />
                           </Link>
                         ) : null}
+                        <button
+                          type="button"
+                          aria-label={`Delete ingest ${ingest.name}`}
+                          title="Delete ingest"
+                          className="btn-ghost rounded-lg p-2 hover:bg-rose-500/10 hover:text-rose-300"
+                          disabled={deletingIngest === ingest.id}
+                          onClick={() => void deleteIngest(ingest)}
+                        >
+                          {deletingIngest === ingest.id ? (
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-300" />
+                          ) : (
+                            <IconTrash className="h-4 w-4" />
+                          )}
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -905,7 +970,13 @@ export function IngestView() {
                     </form>
                   ) : null}
 
-                  {uploadJob ? <UploadJobPanel job={uploadJob} onRefresh={refreshCurrentUploadJob} /> : null}
+                  {uploadJob ? (
+                    <UploadJobPanel
+                      job={uploadJob}
+                      onRefresh={refreshCurrentUploadJob}
+                      onDeleteEntry={deleteUploadEntry}
+                    />
+                  ) : null}
 
                   {showFileChunking ? (
                     <section className="card border-emerald-400/20 bg-emerald-400/[0.03] p-4 sm:p-5">
@@ -958,6 +1029,29 @@ export function IngestView() {
           </aside>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === "ingest"
+            ? `Delete ingest "${pendingDelete.ingest.name}"?`
+            : pendingDelete?.kind === "entry"
+              ? `Delete "${pendingDelete.entry.name || pendingDelete.entry.file}"?`
+              : "Delete"
+        }
+        description={
+          pendingDelete?.kind === "ingest"
+            ? "All extracted files, entries, original files and indexed chunks for this ingest will be permanently removed."
+            : "This entry's extracted files, entry record and indexed chunks will be permanently removed."
+        }
+        confirmLabel="Delete"
+        busy={deletingIngest !== null || deletingEntry !== null}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete?.kind === "ingest") return performDeleteIngest(pendingDelete.ingest);
+          if (pendingDelete?.kind === "entry") return performDeleteUploadEntry(pendingDelete.entry);
+        }}
+      />
     </div>
   );
 }
@@ -975,7 +1069,15 @@ const ENTRY_STYLE: Record<IngestEntry["status"], { label: string; stroke: string
   skipped: { label: "Skipped", stroke: "#fbbf24", fill: "rgba(251,191,36,0.12)", text: "#fde68a" },
 };
 
-function UploadJobPanel({ job, onRefresh }: { job: UploadJob; onRefresh: () => void | Promise<void> }) {
+function UploadJobPanel({
+  job,
+  onRefresh,
+  onDeleteEntry,
+}: {
+  job: UploadJob;
+  onRefresh: () => void | Promise<void>;
+  onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>;
+}) {
   const entries = job.entries ?? [];
   const counts = { parsed: 0, passed: 0, failed: 0, skipped: 0, processing: 0, pending: 0 };
   for (const entry of entries) {
@@ -1058,6 +1160,7 @@ function UploadJobPanel({ job, onRefresh }: { job: UploadJob; onRefresh: () => v
             batchName={job.filename}
             entries={entries}
             onRefresh={onRefresh}
+            onDeleteEntry={onDeleteEntry}
             compact
           />
         </div>

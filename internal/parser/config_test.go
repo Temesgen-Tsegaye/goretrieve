@@ -8,17 +8,17 @@ import (
 
 func TestDefault(t *testing.T) {
 	cfg := Default()
-	if cfg.Default != "basic" {
-		t.Errorf("default = %q, want basic", cfg.Default)
+	if cfg.Default != "parser" {
+		t.Errorf("default = %q, want parser", cfg.Default)
 	}
 	if cfg.Routing[".pdf"] != "docling" {
 		t.Errorf("routing[.pdf] = %q, want docling", cfg.Routing[".pdf"])
 	}
-	if cfg.Routing[".mdx"] != "advanced" {
-		t.Errorf("routing[.mdx] = %q, want advanced", cfg.Routing[".mdx"])
+	if cfg.Routing[".mdx"] != "parser" {
+		t.Errorf("routing[.mdx] = %q, want parser", cfg.Routing[".mdx"])
 	}
-	if cfg.Routing[".docx"] != "advanced" {
-		t.Errorf("routing[.docx] = %q, want advanced", cfg.Routing[".docx"])
+	if cfg.Routing[".docx"] != "parser" {
+		t.Errorf("routing[.docx] = %q, want parser", cfg.Routing[".docx"])
 	}
 	if cfg.Fallback.Enabled {
 		t.Error("fallback should be disabled by default")
@@ -46,13 +46,13 @@ func TestDefault(t *testing.T) {
 func TestLoadNormalizes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rag.yaml")
-	content := `default: advanced
+	content := `default: parser
 routing:
   pdf: docling
-  .DOCX: advanced
+  .DOCX: parser
 rules:
-  - "doc*:advanced"
-  - "*:basic"
+  - "doc*:parser"
+  - "*:parser"
 fallback:
   enabled: true
 docling:
@@ -68,14 +68,14 @@ docling:
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if cfg.Default != "advanced" {
-		t.Errorf("default = %q, want advanced", cfg.Default)
+	if cfg.Default != "parser" {
+		t.Errorf("default = %q, want parser", cfg.Default)
 	}
 	if cfg.Routing[".pdf"] != "docling" {
 		t.Errorf("routing[.pdf] = %q, want docling", cfg.Routing[".pdf"])
 	}
-	if cfg.Routing[".docx"] != "advanced" {
-		t.Errorf("routing[.docx] = %q, want advanced", cfg.Routing[".docx"])
+	if cfg.Routing[".docx"] != "parser" {
+		t.Errorf("routing[.docx] = %q, want parser", cfg.Routing[".docx"])
 	}
 	if !cfg.Fallback.Enabled {
 		t.Error("fallback should be enabled")
@@ -86,7 +86,7 @@ docling:
 	if len(cfg.Docling.ExtraSuffixes) != 2 || cfg.Docling.ExtraSuffixes[0] != "doc" || cfg.Docling.ExtraSuffixes[1] != "ppt" {
 		t.Errorf("extra suffixes = %v, want [doc ppt]", cfg.Docling.ExtraSuffixes)
 	}
-	if len(cfg.Rules) != 2 || cfg.Rules[0] != "doc*:advanced" {
+	if len(cfg.Rules) != 2 || cfg.Rules[0] != "doc*:parser" {
 		t.Errorf("rules = %v", cfg.Rules)
 	}
 }

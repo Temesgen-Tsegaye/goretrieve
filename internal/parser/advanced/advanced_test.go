@@ -75,7 +75,7 @@ func TestMarkdownStructure(t *testing.T) {
 	path := writeFile(t, "guide.md", doc)
 	meta, blocks := parseAdv(t, New(parser.LimitsConfig{}), path)
 
-	if meta.Engine != "advanced" || meta.ParseFormat != "structured" {
+	if meta.Engine != "parser" || meta.ParseFormat != "structured" {
 		t.Fatalf("metadata = %+v", meta)
 	}
 	want := []document.BlockType{
@@ -282,7 +282,7 @@ func TestLibraryArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.Engine != "advanced" {
+	if meta.Engine != "parser" {
 		t.Errorf("meta = %+v", meta)
 	}
 	if len(sink.Blocks) != 2 || sink.Blocks[1].Type != document.TypeImage {
@@ -313,10 +313,10 @@ func TestLibraryArtifacts(t *testing.T) {
 func TestAdvancedFallsBackToRaw(t *testing.T) {
 	path := writeFile(t, "notes.txt", "one\n\ntwo")
 	meta, blocks := parseAdv(t, New(parser.LimitsConfig{}), path)
-	if meta.Engine != "advanced" || meta.ParseFormat != "raw" {
+	if meta.Engine != "parser" || meta.ParseFormat != "raw" {
 		t.Fatalf("metadata = %+v", meta)
 	}
-	if len(blocks) != 2 || blocks[0].Source.Engine != "advanced" {
+	if len(blocks) != 2 || blocks[0].Source.Engine != "parser" {
 		t.Errorf("blocks = %+v", blocks)
 	}
 }

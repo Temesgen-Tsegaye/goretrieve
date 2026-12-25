@@ -80,11 +80,9 @@ func IsPlainText(ext string) bool { return containsStr(PlainTextExtensions(), no
 // engines. Factories are left nil; the wiring layer sets them for engines that
 // are implemented.
 func BuiltinEngineSpecs(cfg Config) []EngineSpec {
-	basicExts := BasicExtensions()
-	advExts := append(AdvancedExtensions(), mailExtensions...)
+	parserExts := append(AdvancedExtensions(), mailExtensions...)
 	return []EngineSpec{
-		{Name: "basic", Extensions: basicExts},
-		{Name: "advanced", Extensions: advExts},
+		{Name: "parser", Extensions: parserExts},
 		{
 			Name:       "docling",
 			Extensions: DoclingExtensions(cfg.Docling.ExtraSuffixes),

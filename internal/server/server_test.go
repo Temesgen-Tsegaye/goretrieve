@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -431,14 +432,14 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "basic" || len(current.Engines) != 3 {
+	if current.Config.Default != "parser" || len(current.Engines) != 2 {
 		t.Fatalf("initial routing response = %+v", current)
 	}
 
 	updated := parser.RoutingConfig{
-		Default:  "advanced",
-		Routing:  map[string]string{".md": "basic", ".pdf": "advanced"},
-		Rules:    []string{"doc*:advanced"},
+		Default:  "parser",
+		Routing:  map[string]string{".md": "parser", ".pdf": "parser"},
+		Rules:    []string{"doc*:parser"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}
 	rec = doJSON(t, h, http.MethodPut, "/api/parser/routing", updated)
@@ -448,7 +449,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "advanced" || current.Config.Routing[".md"] != "basic" ||
+	if current.Config.Default != "parser" || current.Config.Routing[".md"] != "parser" ||
 		!current.Config.Fallback.Enabled {
 		t.Fatalf("updated routing response = %+v", current)
 	}
@@ -495,7 +496,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if job.Status != "parsed" || len(job.Entries) != 1 || job.Entries[0].Parser != "basic" {
+	if job.Status != "parsed" || len(job.Entries) != 1 || job.Entries[0].Parser != "parser" {
 		t.Fatalf("routed parse job = %+v", job)
 	}
 
@@ -513,7 +514,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "basic" || current.Config.Routing[".md"] != "advanced" ||
+	if current.Config.Default != "parser" || current.Config.Routing[".md"] != "parser" ||
 		current.Config.Fallback.Enabled {
 		t.Fatalf("reset routing response = %+v", current)
 	}
@@ -631,8 +632,8 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	}
 	// Routing/fallback is project-scoped too.
 	rec = doJSONProject(t, h, http.MethodPut, "/api/parser/routing", "finance", parser.RoutingConfig{
-		Default:  "advanced",
-		Routing:  map[string]string{".txt": "basic"},
+		Default:  "parser",
+		Routing:  map[string]string{".txt": "parser"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	})
 	if rec.Code != http.StatusOK {
@@ -645,14 +646,14 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
 		t.Fatal(err)
 	}
-	if routingResp.Config.Default != "advanced" || !routingResp.Config.Fallback.Enabled {
+	if routingResp.Config.Default != "parser" || !routingResp.Config.Fallback.Enabled {
 		t.Fatalf("finance routing = %+v", routingResp.Config)
 	}
 	rec = doJSONProject(t, h, http.MethodGet, "/api/parser/routing", "", nil)
 	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
 		t.Fatal(err)
 	}
-	if routingResp.Config.Default != "basic" || routingResp.Config.Fallback.Enabled {
+	if routingResp.Config.Default != "parser" || routingResp.Config.Fallback.Enabled {
 		t.Fatalf("default routing leaked finance settings: %+v", routingResp.Config)
 	}
 
@@ -906,6 +907,146 @@ func TestIngestTraceAndSurgicalReplace(t *testing.T) {
 	docDetail, err = eng.GetDocument(t.Context(), updatedEntry.DocID)
 	if err != nil || len(docDetail.Chunks) == 0 || !strings.Contains(docDetail.Chunks[0].Content, "refreshed safety training") {
 		t.Fatalf("updated document = %+v, err=%v", docDetail, err)
+	}
+}
+
+func TestDeleteIngestEntryAndBatch(t *testing.T) {
+	h, eng, cfg := newTestServer(t)
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	for _, e := range []struct{ name, body string }{
+		{"docs/one.txt", "First file content for deletion test."},
+		{"docs/two.txt", "Second file content for deletion test."},
+	} {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, e.body)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "delete-me.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(zipBuf.Bytes())
+	_ = mw.WriteField("strategy", "R")
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/documents/file", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("zip upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var uploaded rag.IngestBatchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &uploaded); err != nil {
+		t.Fatal(err)
+	}
+	batchID := uploaded.IngestID
+	if batchID == "" {
+		t.Fatal("missing ingest id")
+	}
+	detail, err := eng.GetIngestBatch(t.Context(), batchID, "default")
+	if err != nil || len(detail.Entries) != 2 {
+		t.Fatalf("detail = %+v, err=%v", detail, err)
+	}
+	entry := detail.Entries[0]
+	docID := entry.DocID
+	extracted := entry.ExtractedPath
+	if extracted == "" {
+		t.Fatal("missing extracted path")
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/ingests/"+batchID+"/entries/"+entry.ID, nil)
+	delRec := httptest.NewRecorder()
+	h.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete entry status = %d: %s", delRec.Code, delRec.Body.String())
+	}
+	var delResp struct {
+		BatchDeleted bool              `json:"batch_deleted"`
+		Detail       *rag.IngestDetail `json:"detail"`
+	}
+	if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil {
+		t.Fatal(err)
+	}
+	if delResp.BatchDeleted || delResp.Detail == nil || len(delResp.Detail.Entries) != 1 {
+		t.Fatalf("delete entry response = %+v", delResp)
+	}
+	if _, err := os.Stat(extracted); !os.IsNotExist(err) {
+		t.Fatalf("extracted entry dir still exists: %v", err)
+	}
+	if _, err := eng.GetDocument(t.Context(), docID); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("deleted entry document err = %v, want ErrNotFound", err)
+	}
+	origPath := filepath.Join(cfg.Ingest.OriginalDir, "default", "delete-me.zip")
+	if _, err := os.Stat(origPath); err != nil {
+		t.Fatalf("original zip should remain after single entry delete: %v", err)
+	}
+
+	// Deleting the remaining entry removes the whole batch and original.
+	remaining := delResp.Detail.Entries[0]
+	delReq = httptest.NewRequest(http.MethodDelete, "/api/ingests/"+batchID+"/entries/"+remaining.ID, nil)
+	delRec = httptest.NewRecorder()
+	h.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete last entry status = %d: %s", delRec.Code, delRec.Body.String())
+	}
+	if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil {
+		t.Fatal(err)
+	}
+	if !delResp.BatchDeleted {
+		t.Fatalf("delete last entry response = %+v", delResp)
+	}
+	if _, err := eng.GetIngestBatch(t.Context(), batchID, "default"); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("batch after last entry delete err = %v, want ErrNotFound", err)
+	}
+	if _, err := os.Stat(origPath); !os.IsNotExist(err) {
+		t.Fatalf("original zip still exists after batch delete: %v", err)
+	}
+
+	// Single file upload can be deleted as a whole batch.
+	var singleBody bytes.Buffer
+	smw := multipart.NewWriter(&singleBody)
+	sfw, err := smw.CreateFormFile("file", "single.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = sfw.Write([]byte("Single file to delete."))
+	_ = smw.Close()
+	req = httptest.NewRequest(http.MethodPost, "/api/documents/file", &singleBody)
+	req.Header.Set("Content-Type", smw.FormDataContentType())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("single upload status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var single rag.IngestBatchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &single); err != nil {
+		t.Fatal(err)
+	}
+	singleDetail, err := eng.GetIngestBatch(t.Context(), single.IngestID, "default")
+	if err != nil || len(singleDetail.Entries) != 1 {
+		t.Fatalf("single detail = %+v, err=%v", singleDetail, err)
+	}
+	singleExtracted := singleDetail.Entries[0].ExtractedPath
+	delReq = httptest.NewRequest(http.MethodDelete, "/api/ingests/"+single.IngestID, nil)
+	delRec = httptest.NewRecorder()
+	h.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete single batch status = %d: %s", delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(singleExtracted); !os.IsNotExist(err) {
+		t.Fatalf("single extracted dir still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Ingest.OriginalDir, "default", "single.txt")); !os.IsNotExist(err) {
+		t.Fatalf("single original still exists: %v", err)
 	}
 }
 

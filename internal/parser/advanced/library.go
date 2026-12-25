@@ -161,7 +161,7 @@ func (e *libraryEmitter) base(typ document.BlockType, content string, level int,
 		BBox:    bbox,
 		Meta:    cloneMeta(meta),
 		Source: &document.SourceRef{
-			Engine:      "advanced",
+			Engine:      "parser",
 			Path:        e.req.OriginalPath(),
 			Page:        page,
 			Sequence:    e.seq,

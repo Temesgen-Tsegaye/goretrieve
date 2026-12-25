@@ -5,10 +5,10 @@ import "testing"
 func TestRoutingForNewFormats(t *testing.T) {
 	cfg := Default()
 	cases := map[string]string{
-		".eml":  "advanced",
-		".mbox": "advanced",
-		".doc":  "advanced",
-		".xls":  "advanced",
+		".eml":  "parser",
+		".mbox": "parser",
+		".doc":  "parser",
+		".xls":  "parser",
 		".pdf":  "docling",
 		".zip":  "",
 	}
@@ -25,17 +25,30 @@ func TestRoutingForNewFormats(t *testing.T) {
 	}
 }
 
-func TestBasicIsTextOnly(t *testing.T) {
+func TestBuiltinEngineCapabilities(t *testing.T) {
 	cfg := Default()
 	cfg.OCR.Enabled = true
+	specs := map[string]EngineSpec{}
 	for _, spec := range BuiltinEngineSpecs(cfg) {
-		if spec.Name != "basic" {
-			continue
+		specs[spec.Name] = spec
+	}
+	if _, ok := specs["parser"]; !ok {
+		t.Fatal("missing parser engine")
+	}
+	if _, ok := specs["docling"]; !ok {
+		t.Fatal("missing docling engine")
+	}
+	if len(specs) != 2 {
+		t.Fatalf("engines = %v, want parser and docling", specs)
+	}
+	for _, ext := range []string{"txt", "md", "docx", "pdf", "eml"} {
+		if !containsStr(specs["parser"].Extensions, ext) {
+			t.Errorf("parser should advertise %q", ext)
 		}
-		for _, ext := range []string{"png", "jpg", "pdf", "docx", "pptx", "xlsx", "odt", "epub"} {
-			if containsStr(spec.Extensions, ext) {
-				t.Errorf("basic should not advertise %q", ext)
-			}
+	}
+	for _, ext := range []string{"pdf", "png", "docx"} {
+		if !containsStr(specs["docling"].Extensions, ext) {
+			t.Errorf("docling should advertise %q", ext)
 		}
 	}
 }

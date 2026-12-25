@@ -7,8 +7,7 @@ import { ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, type ParserEngineInfo, type RoutingConfig } from "@/lib/api";
 
 const ENGINE_NOTES: Record<string, string> = {
-  basic: "Streaming plain-text and markup extraction only; no Office, PDF, or image parsing.",
-  advanced: "Local in-process parsing: streaming Markdown/HTML/CSV plus the pure-Go docling library for Office, PDF and EPUB.",
+  parser: "Internal in-process parser: streaming Markdown/HTML/CSV/text plus the pure-Go docling library for Office, PDF and EPUB.",
   docling: "External Docling Serve HTTP endpoint from rag.yaml (localhost container or shared remote service).",
 };
 
@@ -41,7 +40,7 @@ export function RoutingSettings() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [engines, setEngines] = useState<ParserEngineInfo[]>([]);
-  const [defaultEngine, setDefaultEngine] = useState("basic");
+  const [defaultEngine, setDefaultEngine] = useState("parser");
   const [fallback, setFallback] = useState(false);
   const [routes, setRoutes] = useState<RouteRow[]>([]);
   const [rules, setRules] = useState<RuleRow[]>([]);

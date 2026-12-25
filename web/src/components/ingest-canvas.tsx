@@ -13,7 +13,7 @@ import {
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
-import { IconAlert, IconUpload, IconX } from "@/components/icons";
+import { IconAlert, IconTrash, IconUpload, IconX } from "@/components/icons";
 import { api, type IngestDetail, type IngestEntry } from "@/lib/api";
 
 type TreeNode = {
@@ -36,6 +36,7 @@ type IngestNodeData = {
   clickable: boolean;
   root: boolean;
   tooltip: string;
+  onDelete?: () => void;
 };
 
 type IngestFlowNode = Node<IngestNodeData>;
@@ -161,7 +162,7 @@ function buildTree(batchName: string, entries: IngestEntry[]): TreeNode {
   return root;
 }
 
-function toFlow(root: TreeNode): { nodes: IngestFlowNode[]; edges: Edge[] } {
+function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>): { nodes: IngestFlowNode[]; edges: Edge[] } {
   const nodes: IngestFlowNode[] = [];
   const edges: Edge[] = [];
   const walk = (node: TreeNode) => {
@@ -199,6 +200,7 @@ function toFlow(root: TreeNode): { nodes: IngestFlowNode[]; edges: Edge[] } {
         clickable,
         root: node.depth === 0,
         tooltip,
+        onDelete: entry && onDeleteEntry ? () => void onDeleteEntry(entry) : undefined,
       },
       draggable: false,
       selectable: false,
@@ -231,7 +233,7 @@ function IngestNode({ data }: NodeProps<IngestFlowNode>) {
   return (
     <div
       title={data.tooltip}
-      className={`rounded-xl border px-3 py-2 text-left shadow-lg shadow-black/20 ${data.clickable ? "cursor-pointer" : ""}`}
+      className={`relative rounded-xl border px-3 py-2 pr-8 text-left shadow-lg shadow-black/20 ${data.clickable ? "cursor-pointer" : ""}`}
       style={{
         width: NODE_W,
         minHeight: NODE_H,
@@ -254,6 +256,22 @@ function IngestNode({ data }: NodeProps<IngestFlowNode>) {
         </div>
       </div>
       <Handle type="source" position={Position.Right} style={{ opacity: 0, width: 1, height: 1, border: "none" }} />
+      {data.entry && data.onDelete ? (
+        <button
+          type="button"
+          title="Delete entry"
+          aria-label="Delete entry"
+          className="nodrag absolute right-1.5 top-1.5 rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onDelete?.();
+          }}
+        >
+          <IconTrash className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -265,17 +283,19 @@ export function IngestCanvas({
   batchName,
   entries,
   onRefresh,
+  onDeleteEntry,
   compact = false,
 }: {
   batchId: string;
   batchName: string;
   entries: IngestEntry[];
   onRefresh?: (detail?: IngestDetail) => void | Promise<void>;
+  onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>;
   compact?: boolean;
 }) {
   const [replacing, setReplacing] = useState<IngestEntry | null>(null);
   const root = useMemo(() => buildTree(batchName, entries), [batchName, entries]);
-  const flow = useMemo(() => toFlow(root), [root]);
+  const flow = useMemo(() => toFlow(root, onDeleteEntry), [root, onDeleteEntry]);
 
   return (
     <div>

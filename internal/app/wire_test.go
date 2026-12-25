@@ -13,18 +13,18 @@ func TestBuild(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 	names := reg.Engines()
-	if len(names) != 3 {
-		t.Fatalf("expected 3 engines, got %v", names)
+	if len(names) != 2 {
+		t.Fatalf("expected 2 engines, got %v", names)
 	}
 
 	// Basic is wired and instantiable.
-	if _, err := reg.Parser("basic"); err != nil {
-		t.Errorf("Parser(basic): %v", err)
+	if _, err := reg.Parser("parser"); err != nil {
+		t.Errorf("Parser(parser): %v", err)
 	}
 
 	// Advanced is wired and instantiable.
-	if _, err := reg.Parser("advanced"); err != nil {
-		t.Errorf("Parser(advanced): %v", err)
+	if _, err := reg.Parser("parser"); err != nil {
+		t.Errorf("Parser(parser): %v", err)
 	}
 
 	// Docling is wired but requires a configured endpoint.
