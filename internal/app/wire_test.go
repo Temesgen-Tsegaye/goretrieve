@@ -18,13 +18,13 @@ func TestBuild(t *testing.T) {
 	}
 
 	// Basic is wired and instantiable.
-	if _, err := reg.Parser("parser"); err != nil {
-		t.Errorf("Parser(parser): %v", err)
+	if _, err := reg.Parser("internal"); err != nil {
+		t.Errorf("Parser(internal): %v", err)
 	}
 
 	// Advanced is wired and instantiable.
-	if _, err := reg.Parser("parser"); err != nil {
-		t.Errorf("Parser(parser): %v", err)
+	if _, err := reg.Parser("internal"); err != nil {
+		t.Errorf("Parser(internal): %v", err)
 	}
 
 	// Docling is wired but requires a configured endpoint.

@@ -18,7 +18,7 @@ func Build(cfg parser.Config) (*parser.Registry, error) {
 	}
 	for _, spec := range parser.BuiltinEngineSpecs(cfg) {
 		switch spec.Name {
-		case "parser":
+		case "internal":
 			spec.Factory = func() (parser.Parser, error) {
 				return advanced.New(cfg.Limits), nil
 			}

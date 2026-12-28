@@ -432,14 +432,14 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "parser" || len(current.Engines) != 2 {
+	if current.Config.Default != "internal" || len(current.Engines) != 2 {
 		t.Fatalf("initial routing response = %+v", current)
 	}
 
 	updated := parser.RoutingConfig{
-		Default:  "parser",
-		Routing:  map[string]string{".md": "parser", ".pdf": "parser"},
-		Rules:    []string{"doc*:parser"},
+		Default:  "internal",
+		Routing:  map[string]string{".md": "internal", ".pdf": "internal"},
+		Rules:    []string{"doc*:internal"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}
 	rec = doJSON(t, h, http.MethodPut, "/api/parser/routing", updated)
@@ -449,7 +449,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "parser" || current.Config.Routing[".md"] != "parser" ||
+	if current.Config.Default != "internal" || current.Config.Routing[".md"] != "internal" ||
 		!current.Config.Fallback.Enabled {
 		t.Fatalf("updated routing response = %+v", current)
 	}
@@ -496,7 +496,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if job.Status != "parsed" || len(job.Entries) != 1 || job.Entries[0].Parser != "parser" {
+	if job.Status != "parsed" || len(job.Entries) != 1 || job.Entries[0].Parser != "internal" {
 		t.Fatalf("routed parse job = %+v", job)
 	}
 
@@ -514,7 +514,7 @@ func TestParserRoutingAPIAndIngestUsesUpdatedRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Config.Default != "parser" || current.Config.Routing[".md"] != "parser" ||
+	if current.Config.Default != "internal" || current.Config.Routing[".md"] != "internal" ||
 		current.Config.Fallback.Enabled {
 		t.Fatalf("reset routing response = %+v", current)
 	}
@@ -632,8 +632,8 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	}
 	// Routing/fallback is project-scoped too.
 	rec = doJSONProject(t, h, http.MethodPut, "/api/parser/routing", "finance", parser.RoutingConfig{
-		Default:  "parser",
-		Routing:  map[string]string{".txt": "parser"},
+		Default:  "internal",
+		Routing:  map[string]string{".txt": "internal"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	})
 	if rec.Code != http.StatusOK {
@@ -646,14 +646,14 @@ func TestProjectsAPIAndIsolation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
 		t.Fatal(err)
 	}
-	if routingResp.Config.Default != "parser" || !routingResp.Config.Fallback.Enabled {
+	if routingResp.Config.Default != "internal" || !routingResp.Config.Fallback.Enabled {
 		t.Fatalf("finance routing = %+v", routingResp.Config)
 	}
 	rec = doJSONProject(t, h, http.MethodGet, "/api/parser/routing", "", nil)
 	if err := json.Unmarshal(rec.Body.Bytes(), &routingResp); err != nil {
 		t.Fatal(err)
 	}
-	if routingResp.Config.Default != "parser" || routingResp.Config.Fallback.Enabled {
+	if routingResp.Config.Default != "internal" || routingResp.Config.Fallback.Enabled {
 		t.Fatalf("default routing leaked finance settings: %+v", routingResp.Config)
 	}
 

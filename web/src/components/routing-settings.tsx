@@ -7,9 +7,15 @@ import { ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, type ParserEngineInfo, type RoutingConfig } from "@/lib/api";
 
 const ENGINE_NOTES: Record<string, string> = {
-  parser: "Internal in-process parser: streaming Markdown/HTML/CSV/text plus the pure-Go docling library for Office, PDF and EPUB.",
+  internal: "Internal in-process parser: streaming Markdown/HTML/CSV/text plus the pure-Go docling library for Office, PDF and EPUB.",
   docling: "External Docling Serve HTTP endpoint from rag.yaml (localhost container or shared remote service).",
 };
+
+function engineLabel(name: string): string {
+  if (name === "internal") return "Internal";
+  if (name === "docling") return "Docling";
+  return name;
+}
 
 interface RouteRow {
   ext: string;
@@ -40,7 +46,7 @@ export function RoutingSettings() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [engines, setEngines] = useState<ParserEngineInfo[]>([]);
-  const [defaultEngine, setDefaultEngine] = useState("parser");
+  const [defaultEngine, setDefaultEngine] = useState("internal");
   const [fallback, setFallback] = useState(false);
   const [routes, setRoutes] = useState<RouteRow[]>([]);
   const [rules, setRules] = useState<RuleRow[]>([]);
@@ -211,7 +217,7 @@ export function RoutingSettings() {
                   >
                     {engineNames.map((name) => (
                       <option key={name} value={name}>
-                        {name}
+                        {engineLabel(name)}
                       </option>
                     ))}
                   </select>
@@ -269,11 +275,11 @@ export function RoutingSettings() {
                         onChange={(e) => updateRoute(index, { engine: e.target.value })}
                       >
                         {!engineNames.includes(row.engine) && row.engine ? (
-                          <option value={row.engine}>{row.engine}</option>
+                          <option value={row.engine}>{engineLabel(row.engine)}</option>
                         ) : null}
                         {engineNames.map((name) => (
                           <option key={name} value={name}>
-                            {name}
+                            {engineLabel(name)}
                           </option>
                         ))}
                       </select>
@@ -330,11 +336,11 @@ export function RoutingSettings() {
                         onChange={(e) => updateRule(index, { engine: e.target.value })}
                       >
                         {!engineNames.includes(row.engine) && row.engine ? (
-                          <option value={row.engine}>{row.engine}</option>
+                          <option value={row.engine}>{engineLabel(row.engine)}</option>
                         ) : null}
                         {engineNames.map((name) => (
                           <option key={name} value={name}>
-                            {name}
+                            {engineLabel(name)}
                           </option>
                         ))}
                       </select>
@@ -383,7 +389,7 @@ export function RoutingSettings() {
                 {engines.map((engine) => (
                   <li key={engine.name} className="px-5 py-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-zinc-100">{engine.name}</span>
+                      <span className="font-mono text-xs font-semibold text-zinc-100">{engineLabel(engine.name)}</span>
                       <span
                         className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                           engine.available ? "text-emerald-300" : "text-amber-300"

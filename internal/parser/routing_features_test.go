@@ -5,10 +5,10 @@ import "testing"
 func TestRoutingForNewFormats(t *testing.T) {
 	cfg := Default()
 	cases := map[string]string{
-		".eml":  "parser",
-		".mbox": "parser",
-		".doc":  "parser",
-		".xls":  "parser",
+		".eml":  "internal",
+		".mbox": "internal",
+		".doc":  "internal",
+		".xls":  "internal",
 		".pdf":  "docling",
 		".zip":  "",
 	}
@@ -32,7 +32,7 @@ func TestBuiltinEngineCapabilities(t *testing.T) {
 	for _, spec := range BuiltinEngineSpecs(cfg) {
 		specs[spec.Name] = spec
 	}
-	if _, ok := specs["parser"]; !ok {
+	if _, ok := specs["internal"]; !ok {
 		t.Fatal("missing parser engine")
 	}
 	if _, ok := specs["docling"]; !ok {
@@ -42,7 +42,7 @@ func TestBuiltinEngineCapabilities(t *testing.T) {
 		t.Fatalf("engines = %v, want parser and docling", specs)
 	}
 	for _, ext := range []string{"txt", "md", "docx", "pdf", "eml"} {
-		if !containsStr(specs["parser"].Extensions, ext) {
+		if !containsStr(specs["internal"].Extensions, ext) {
 			t.Errorf("parser should advertise %q", ext)
 		}
 	}

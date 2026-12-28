@@ -227,6 +227,10 @@ export function IngestDetailView() {
 
   const entries = detail.entries ?? [];
   const failed = entries.filter((e) => e.status === "failed");
+  const parseFailedCount =
+    detail.parse_failed_entries ?? failed.filter((e) => e.failed_phase !== "chunk").length;
+  const chunkFailedCount =
+    detail.chunk_failed_entries ?? failed.filter((e) => e.failed_phase === "chunk").length;
   const parsedEntries = entries.filter((e) => e.status === "parsed");
   const canChunk =
     parsedEntries.length > 0 && (detail.status === "parsed" || detail.status === "parsed_with_errors");
@@ -247,7 +251,7 @@ export function IngestDetailView() {
       <PageHeader
         eyebrow={`Ingest · ${detail.kind}`}
         title={detail.name}
-        description={`${formatNumber(detail.total_entries ?? entries.length)} entries · ${formatNumber(detail.parsed_entries)} parsed · ${formatNumber(detail.chunked_entries)} indexed · ${formatNumber(detail.failed_entries)} failed · ${statusLabel(detail.status)}`}
+        description={`${formatNumber(detail.total_entries ?? entries.length)} entries · ${formatNumber(detail.parsed_entries)} parsed · ${formatNumber(detail.chunked_entries)} indexed · ${formatNumber(parseFailedCount)} ingest failed · ${formatNumber(chunkFailedCount)} chunk failed · ${statusLabel(detail.status)}`}
         actions={
           <>
             <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={loading}>
@@ -262,7 +266,7 @@ export function IngestDetailView() {
                   <IconLayers className="h-4 w-4" />
                 )}
                 Chunk {formatNumber(parsedEntries.length)} parsed
-                {failed.length > 0 ? ` (${formatNumber(failed.length)} failed stay pending)` : ""}
+                {parseFailedCount > 0 ? ` (${formatNumber(parseFailedCount)} ingest-failed skipped)` : ""}
               </button>
             ) : null}
             <button
@@ -291,7 +295,7 @@ export function IngestDetailView() {
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <InfoCard label="Status" value={statusLabel(detail.status)} hint={detail.phase} />
         <InfoCard label="Entries" value={formatNumber(detail.total_entries ?? entries.length)} hint={`${formatNumber(entries.length)} persisted`} />
-        <InfoCard label="Indexed" value={formatNumber(detail.chunked_entries)} hint={`${formatNumber(detail.failed_entries)} failed`} />
+        <InfoCard label="Indexed" value={formatNumber(detail.chunked_entries)} hint={`${formatNumber(parseFailedCount)} ingest failed · ${formatNumber(chunkFailedCount)} chunk failed`} />
         <InfoCard label="Duration" value={formatDuration(detail.duration_ms)} hint={formatTimestamp(detail.created_at)} />
       </section>
 

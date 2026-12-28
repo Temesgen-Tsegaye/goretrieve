@@ -25,8 +25,8 @@ type routingRule struct {
 func normalizeEngineName(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "basic", "advanced":
-		return "parser"
+	case "basic", "advanced", "parser":
+		return "internal"
 	default:
 		return name
 	}
@@ -352,7 +352,7 @@ func (c Config) RoutingConfig() RoutingConfig {
 func normalizeRouting(rc RoutingConfig) RoutingConfig {
 	rc.Default = normalizeEngineName(rc.Default)
 	if rc.Default == "" {
-		rc.Default = "parser"
+		rc.Default = "internal"
 	}
 	norm := make(map[string]string, len(rc.Routing))
 	for k, v := range rc.Routing {

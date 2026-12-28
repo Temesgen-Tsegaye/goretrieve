@@ -32,33 +32,35 @@ const (
 
 // IngestBatch is the persisted trace record for one ingest operation.
 type IngestBatch struct {
-	ID               string         `json:"id"`
-	ProjectID        string         `json:"project_id,omitempty"`
-	Name             string         `json:"name"`
-	Filename         string         `json:"filename,omitempty"`
-	Kind             string         `json:"kind"` // file | zip | text
-	OriginalPath     string         `json:"original_path,omitempty"`
-	ContentHash      string         `json:"content_hash,omitempty"`
-	SizeBytes        int64          `json:"size_bytes,omitempty"`
-	Phase            string         `json:"phase"`  // parse | chunk
-	Status           string         `json:"status"` // pending|parsing|parsed|parsed_with_errors|chunking|completed|completed_with_errors|failed
-	Error            string         `json:"error,omitempty"`
-	Strategy         string         `json:"strategy,omitempty"`
-	ProcessOptions   string         `json:"process_options,omitempty"`
-	ChunkTokenSize   int            `json:"chunk_token_size,omitempty"`
-	ChunkOverlap     int            `json:"chunk_overlap_token_size,omitempty"`
-	ChunkOptions     map[string]any `json:"chunk_options,omitempty"`
-	TotalEntries     int            `json:"total_entries"`
-	ParsedEntries    int            `json:"parsed_entries"`
-	ChunkedEntries   int            `json:"chunked_entries"`
-	FailedEntries    int            `json:"failed_entries"`
-	SkippedEntries   int            `json:"skipped_entries"`
-	CreatedAt        int64          `json:"created_at"`
-	UpdatedAt        int64          `json:"updated_at"`
-	StartedAt        int64          `json:"started_at,omitempty"`
-	FinishedAt       int64          `json:"finished_at,omitempty"`
-	DurationMS       int64          `json:"duration_ms,omitempty"`
-	OriginalFilename string         `json:"original_filename,omitempty"`
+	ID                 string         `json:"id"`
+	ProjectID          string         `json:"project_id,omitempty"`
+	Name               string         `json:"name"`
+	Filename           string         `json:"filename,omitempty"`
+	Kind               string         `json:"kind"` // file | zip | text
+	OriginalPath       string         `json:"original_path,omitempty"`
+	ContentHash        string         `json:"content_hash,omitempty"`
+	SizeBytes          int64          `json:"size_bytes,omitempty"`
+	Phase              string         `json:"phase"`  // parse | chunk
+	Status             string         `json:"status"` // pending|parsing|parsed|parsed_with_errors|chunking|completed|completed_with_errors|failed
+	Error              string         `json:"error,omitempty"`
+	Strategy           string         `json:"strategy,omitempty"`
+	ProcessOptions     string         `json:"process_options,omitempty"`
+	ChunkTokenSize     int            `json:"chunk_token_size,omitempty"`
+	ChunkOverlap       int            `json:"chunk_overlap_token_size,omitempty"`
+	ChunkOptions       map[string]any `json:"chunk_options,omitempty"`
+	TotalEntries       int            `json:"total_entries"`
+	ParsedEntries      int            `json:"parsed_entries"`
+	ChunkedEntries     int            `json:"chunked_entries"`
+	FailedEntries      int            `json:"failed_entries"`
+	ParseFailedEntries int            `json:"parse_failed_entries"`
+	ChunkFailedEntries int            `json:"chunk_failed_entries"`
+	SkippedEntries     int            `json:"skipped_entries"`
+	CreatedAt          int64          `json:"created_at"`
+	UpdatedAt          int64          `json:"updated_at"`
+	StartedAt          int64          `json:"started_at,omitempty"`
+	FinishedAt         int64          `json:"finished_at,omitempty"`
+	DurationMS         int64          `json:"duration_ms,omitempty"`
+	OriginalFilename   string         `json:"original_filename,omitempty"`
 }
 
 // IngestEvent is an append-only trace event inside one ingest batch.
@@ -147,7 +149,7 @@ func (e *Engine) CreateIngestBatch(ctx context.Context, batch *IngestBatch) erro
 		batch.Kind = "file"
 	}
 	if batch.Phase == "" {
-		batch.Phase = "parse"
+		batch.Phase = IngestPhaseParse
 	}
 	if batch.Status == "" {
 		batch.Status = IngestStatusPending
@@ -361,7 +363,9 @@ func (e *Engine) GetIngestBatch(ctx context.Context, batchID, projectID string) 
 	return &IngestDetail{IngestBatch: batch, Entries: entries, Events: events}, nil
 }
 
-// RecountIngestBatch updates batch counters from its entries.
+// RecountIngestBatch updates batch counters from its entries. Parse/ingest
+// failures and chunk failures are counted separately while FailedEntries keeps
+// the combined total.
 func RecountIngestBatch(batch *IngestBatch, entries []IngestEntry) {
 	if batch == nil {
 		return
@@ -370,6 +374,8 @@ func RecountIngestBatch(batch *IngestBatch, entries []IngestEntry) {
 	batch.ParsedEntries = 0
 	batch.ChunkedEntries = 0
 	batch.FailedEntries = 0
+	batch.ParseFailedEntries = 0
+	batch.ChunkFailedEntries = 0
 	batch.SkippedEntries = 0
 	for _, en := range entries {
 		switch en.Status {
@@ -380,6 +386,13 @@ func RecountIngestBatch(batch *IngestBatch, entries []IngestEntry) {
 			batch.ChunkedEntries++
 		case IngestEntryFailed:
 			batch.FailedEntries++
+			if en.FailedPhase == IngestPhaseChunk {
+				// The file parsed successfully even though chunking failed.
+				batch.ParsedEntries++
+				batch.ChunkFailedEntries++
+			} else {
+				batch.ParseFailedEntries++
+			}
 		case IngestEntrySkipped:
 			batch.SkippedEntries++
 		}

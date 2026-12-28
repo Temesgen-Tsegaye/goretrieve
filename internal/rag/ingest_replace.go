@@ -94,7 +94,7 @@ func (e *Engine) ReplaceIngestEntry(ctx context.Context, batchID, entryID, filen
 	parsed, parseErr := e.ParseFile(ctx, replacementPath, newFile, parseOpts)
 	if parseErr != nil || parsed == nil || len(parsed.Documents) == 0 {
 		entry.Status = IngestEntryFailed
-		entry.FailedPhase = "parse"
+		entry.FailedPhase = IngestPhaseParse
 		entry.StoragePath = replacementPath
 		entry.ReplacementPath = replacementPath
 		entry.ExtractedPath = targetDir
@@ -129,12 +129,12 @@ func (e *Engine) ReplaceIngestEntry(ctx context.Context, batchID, entryID, filen
 		}
 	}
 
-	shouldChunk := detail.Phase == "chunk" ||
+	shouldChunk := detail.Phase == IngestPhaseChunk ||
 		detail.Status == IngestStatusCompleted ||
 		detail.Status == IngestStatusCompletedWithError ||
 		detail.Status == IngestStatusChunking ||
 		entry.Status == IngestEntryPassed ||
-		(entry.Status == IngestEntryFailed && entry.FailedPhase == "chunk")
+		(entry.Status == IngestEntryFailed && entry.FailedPhase == IngestPhaseChunk)
 
 	entry.Name = replacementName
 	entry.RelativePath = newRelative
@@ -152,7 +152,7 @@ func (e *Engine) ReplaceIngestEntry(ctx context.Context, batchID, entryID, filen
 		chunkBatch, chunkErr := e.ChunkParsedDocuments(ctx, parsed.Documents, parseOpts)
 		if chunkErr != nil || chunkBatch == nil || len(chunkBatch.Results) == 0 {
 			entry.Status = IngestEntryFailed
-			entry.FailedPhase = "chunk"
+			entry.FailedPhase = IngestPhaseChunk
 			if chunkErr != nil {
 				entry.Error = chunkErr.Error()
 			} else {
@@ -200,7 +200,7 @@ func (e *Engine) ReplaceIngestEntry(ctx context.Context, batchID, entryID, filen
 	batch.ChunkOptions = parseOpts.ChunkOptions
 	batch.UpdatedAt = time.Now().Unix()
 	if shouldChunk {
-		batch.Phase = "chunk"
+		batch.Phase = IngestPhaseChunk
 	}
 	RecountIngestBatch(&batch, detail.Entries)
 	if batch.FailedEntries > 0 {

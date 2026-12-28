@@ -70,6 +70,13 @@ const (
 	IngestEntrySkipped    = "skipped"
 )
 
+// Ingest phases used to track parse/ingest and chunking outcomes
+// independently.
+const (
+	IngestPhaseParse = "parse"
+	IngestPhaseChunk = "chunk"
+)
+
 // IngestEntry is the status of one file or archive entry during ingestion.
 // ID and the trace fields are persisted in the ingest trace store.
 type IngestEntry struct {
@@ -140,6 +147,7 @@ type IngestResult struct {
 type IngestIssue struct {
 	File    string `json:"file"`
 	Message string `json:"message"`
+	Phase   string `json:"phase,omitempty"`
 }
 
 // IngestBatchResult summarizes an upload that may expand into multiple
@@ -733,7 +741,7 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 				slog.Warn("parse entry failed", append(attrs, "error", errMsg)...)
 				entry := makeTraceEntry(label, displayName, srcPath, extracted, r.Parser, IngestEntryFailed, "", "")
 				entry.Error = errMsg
-				entry.FailedPhase = "parse"
+				entry.FailedPhase = IngestPhaseParse
 				emit(entry)
 			case r.DuplicateOf != "":
 				dup := uploadLabel(r.DuplicateOf, srcPath, srcAbs, displayName)
@@ -763,7 +771,7 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 		label := uploadLabel(r.File, srcPath, srcAbs, displayName)
 		if r.Err != nil {
 			msg := uploadErrorMessage(r.Err, srcPath, srcAbs, displayName)
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg, Phase: IngestPhaseParse})
 			continue
 		}
 		if r.DuplicateOf != "" {
@@ -774,16 +782,22 @@ func (e *Engine) ParseFile(ctx context.Context, srcPath, displayName string, opt
 		if r.SidecarPath == "" {
 			slog.Warn("parse entry missing sidecar", "file", label, "parser", r.Parser)
 			msg := "parser produced no sidecar"
-			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			entry := makeTraceEntry(label, displayName, srcPath, "", r.Parser, IngestEntryFailed, "", "")
+			entry.Error = msg
+			entry.FailedPhase = IngestPhaseParse
+			emit(entry)
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg, Phase: IngestPhaseParse})
 			continue
 		}
 		docID := r.DocID
 		if docID == "" {
 			slog.Warn("parse entry missing doc id", "file", label, "parser", r.Parser)
 			msg := "parser produced no document id"
-			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: r.Parser, Error: msg})
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			entry := makeTraceEntry(label, displayName, srcPath, "", r.Parser, IngestEntryFailed, "", "")
+			entry.Error = msg
+			entry.FailedPhase = IngestPhaseParse
+			emit(entry)
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg, Phase: IngestPhaseParse})
 			continue
 		}
 		blocksPath := filepath.Join(r.SidecarPath, "blocks.jsonl")
@@ -853,8 +867,8 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 		if strings.TrimSpace(docID) == "" || strings.TrimSpace(blocksPath) == "" {
 			slog.Warn("chunk entry missing sidecar", "file", label, "doc_id", docID)
 			msg := "parsed document is missing sidecar content"
-			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: msg})
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg})
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: msg, FailedPhase: IngestPhaseChunk})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg, Phase: IngestPhaseChunk})
 			continue
 		}
 		slog.Debug("chunk entry start", "file", label, "doc_id", docID, "blocks_path", blocksPath, "parser", parser)
@@ -873,8 +887,8 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 		if perr != nil {
 			errMsg := strings.ReplaceAll(perr.Error(), blocksPath, label)
 			slog.Warn("chunk entry failed", "file", label, "doc_id", docID, "parser", parser, "error", errMsg)
-			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: errMsg})
-			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: errMsg})
+			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: errMsg, FailedPhase: IngestPhaseChunk})
+			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: errMsg, Phase: IngestPhaseChunk})
 			continue
 		}
 		item := ingestResultFrom(docID, label, projectID, res, chunking.ParseFormatLightRAG, parser, blocksPath, time.Since(docStart))

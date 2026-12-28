@@ -229,3 +229,19 @@ export function IconShield(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconMaximize(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
+    </Svg>
+  );
+}
+
+export function IconMinimize(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5" />
+    </Svg>
+  );
+}

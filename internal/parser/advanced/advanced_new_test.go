@@ -119,7 +119,7 @@ func TestEMLBodyAndCSVAttachment(t *testing.T) {
 		"--BOUND--\r\n"
 	path := writeFile(t, "msg.eml", eml)
 	meta, blocks := parseAdv(t, New(parser.LimitsConfig{}), path)
-	if meta.Engine != "parser" || meta.ParseFormat != "structured" {
+	if meta.Engine != "internal" || meta.ParseFormat != "structured" {
 		t.Fatalf("meta = %+v", meta)
 	}
 	var body string

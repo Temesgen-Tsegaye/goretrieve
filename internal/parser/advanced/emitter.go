@@ -62,7 +62,7 @@ func (e *emitter) write(blk document.ContentBlock) error {
 		blk.Source = &document.SourceRef{}
 	}
 	src := *blk.Source
-	src.Engine = "parser"
+	src.Engine = "internal"
 	if src.Path == "" {
 		src.Path = e.req.OriginalPath()
 	}
@@ -267,7 +267,7 @@ func (e *emitter) finish() (*document.Metadata, error) {
 	return &document.Metadata{
 		DocID:       e.req.DocID,
 		Path:        e.req.OriginalPath(),
-		Engine:      "parser",
+		Engine:      "internal",
 		ParseFormat: "structured",
 		PageCount:   e.pageCount,
 		CharCount:   e.charCount,

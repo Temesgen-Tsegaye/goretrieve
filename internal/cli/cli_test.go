@@ -59,7 +59,7 @@ func TestIngestDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v\n%s", err, got)
 	}
-	if !strings.Contains(got, "FILE") || !strings.Contains(got, "default parser") || !strings.Contains(got, "parser") {
+	if !strings.Contains(got, "FILE") || !strings.Contains(got, "default parser") || !strings.Contains(got, "internal") {
 		t.Errorf("plan = %q", got)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
@@ -91,7 +91,7 @@ func TestParsersCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v\n%s", err, got)
 	}
-	for _, want := range []string{"ENGINE", "parser", "parser", "docling", "unavailable"} {
+	for _, want := range []string{"ENGINE", "internal", "internal", "docling", "unavailable"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("parsers output missing %q:\n%s", want, got)
 		}
@@ -209,7 +209,7 @@ func TestIngestConvertsLegacyFile(t *testing.T) {
 	if err := json.Unmarshal(metaData, &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.Path != src || meta.Engine != "parser" {
+	if meta.Path != src || meta.Engine != "internal" {
 		t.Errorf("meta = %+v", meta)
 	}
 }
@@ -226,7 +226,7 @@ func TestIngestDryRunWithLegacyConverter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v\n%s", err, got)
 	}
-	if !strings.Contains(got, "parser") || !strings.Contains(got, "will convert from .doc") {
+	if !strings.Contains(got, "internal") || !strings.Contains(got, "will convert from .doc") {
 		t.Errorf("plan = %q", got)
 	}
 }
@@ -236,29 +236,29 @@ func TestRoutingCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("routing show: %v\n%s", err, got)
 	}
-	if !strings.Contains(got, `"default": "parser"`) || !strings.Contains(got, `".md": "parser"`) {
+	if !strings.Contains(got, `"default": "internal"`) || !strings.Contains(got, `".md": "internal"`) {
 		t.Errorf("routing show output = %q", got)
 	}
 
 	got, err = runCLI(t, "routing", "set",
-		"--default", "parser",
+		"--default", "internal",
 		"--fallback",
-		"--route", "md=parser",
-		"--route", "pdf=parser",
-		"--rule", "doc*:parser",
-		"--rule", "pdf:parser",
+		"--route", "md=internal",
+		"--route", "pdf=internal",
+		"--rule", "doc*:internal",
+		"--rule", "pdf:internal",
 	)
 	if err != nil {
 		t.Fatalf("routing set: %v\n%s", err, got)
 	}
 	for _, want := range []string{
 		"warning: storage.backend=memory",
-		"default: parser",
+		"default: internal",
 		"fallback.enabled: true",
-		".md -> parser",
-		".pdf -> parser",
-		"1. doc*:parser",
-		"2. pdf:parser",
+		".md -> internal",
+		".pdf -> internal",
+		"1. doc*:internal",
+		"2. pdf:internal",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("routing set output missing %q:\n%s", want, got)
@@ -282,7 +282,7 @@ func TestRoutingCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("routing reset: %v\n%s", err, got)
 	}
-	if !strings.Contains(got, "source: rag.yaml") || !strings.Contains(got, "default: parser") {
+	if !strings.Contains(got, "source: rag.yaml") || !strings.Contains(got, "default: internal") {
 		t.Errorf("routing reset output = %q", got)
 	}
 }

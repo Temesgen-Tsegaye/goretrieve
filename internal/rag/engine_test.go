@@ -219,7 +219,7 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 	if item.Status != "processed" || item.Chunks == 0 {
 		t.Fatalf("upload result = %+v", item)
 	}
-	if item.ParseFormat != "lightrag" || item.ParseEngine != "parser" {
+	if item.ParseFormat != "lightrag" || item.ParseEngine != "internal" {
 		t.Fatalf("parse provenance = %q/%q", item.ParseFormat, item.ParseEngine)
 	}
 	if item.ChunkMethod != "paragraph_semantic" {
@@ -238,6 +238,113 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 	}
 	if got.Hits[0].Heading == nil {
 		t.Fatalf("expected heading provenance on sidecar chunk: %+v", got.Hits[0])
+	}
+}
+
+func TestChunkParsedDocumentsTracksChunkFailurePhase(t *testing.T) {
+	ctx := context.Background()
+	eng := newTestEngine(t)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, entry := range []struct{ name, body string }{
+		{"good.txt", "Safety training is mandatory for drivers each October."},
+		{"broken.txt", "Deliveries require a signed packing list for every shipment."},
+	} {
+		w, err := zw.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, entry.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "bundle.zip")
+	if err := os.WriteFile(src, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := eng.ParseFile(ctx, src, "bundle.zip", IngestOptions{})
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	if len(parsed.Documents) != 2 {
+		t.Fatalf("parsed documents = %+v, want 2", parsed.Documents)
+	}
+	// Corrupt one sidecar so chunking fails for exactly one file while the
+	// other file is still indexed.
+	for _, doc := range parsed.Documents {
+		if doc.File == "bundle.zip!broken.txt" {
+			if err := os.WriteFile(doc.BlocksPath, []byte("not-json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var events []IngestEntry
+	chunked, err := eng.ChunkParsedDocuments(ctx, parsed.Documents, IngestOptions{
+		Strategy: "R",
+		OnEntry:  func(entry IngestEntry) { events = append(events, entry) },
+	})
+	if err != nil {
+		t.Fatalf("ChunkParsedDocuments: %v", err)
+	}
+	if len(chunked.Results) != 1 || chunked.Results[0].FilePath != "bundle.zip!good.txt" {
+		t.Fatalf("results = %+v, want only good.txt", chunked.Results)
+	}
+	if len(chunked.Errors) != 1 || chunked.Errors[0].File != "bundle.zip!broken.txt" || chunked.Errors[0].Phase != IngestPhaseChunk {
+		t.Fatalf("errors = %+v, want chunk-phase failure for broken.txt", chunked.Errors)
+	}
+	sawChunkFailure := false
+	for _, ev := range events {
+		if ev.File == "bundle.zip!broken.txt" && ev.Status == IngestEntryFailed {
+			sawChunkFailure = true
+			if ev.FailedPhase != IngestPhaseChunk {
+				t.Fatalf("failed event = %+v, want failed_phase chunk", ev)
+			}
+		}
+	}
+	if !sawChunkFailure {
+		t.Fatalf("events = %+v, want failed chunk event", events)
+	}
+	docs, err := eng.Documents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 2 {
+		t.Fatalf("stored documents = %+v, want good and failed records", docs)
+	}
+	for _, doc := range docs {
+		switch doc.FilePath {
+		case "bundle.zip!good.txt":
+			if doc.ChunksCount == 0 || doc.Status == "failed" {
+				t.Fatalf("good document = %+v, want chunked/processed", doc)
+			}
+		case "bundle.zip!broken.txt":
+			if doc.ChunksCount != 0 || doc.Status != "failed" {
+				t.Fatalf("broken document = %+v, want failed with no chunks", doc)
+			}
+		default:
+			t.Fatalf("unexpected document = %+v", doc)
+		}
+	}
+}
+
+func TestRecountIngestBatchSeparatesParseAndChunkFailures(t *testing.T) {
+	batch := &IngestBatch{}
+	entries := []IngestEntry{
+		{File: "passed.txt", Status: IngestEntryPassed, Chunks: 2},
+		{File: "parse-failed.txt", Status: IngestEntryFailed, FailedPhase: IngestPhaseParse},
+		{File: "chunk-failed.txt", Status: IngestEntryFailed, FailedPhase: IngestPhaseChunk},
+		{File: "duplicate.txt", Status: IngestEntrySkipped},
+	}
+	RecountIngestBatch(batch, entries)
+	if batch.TotalEntries != 4 || batch.ParsedEntries != 2 || batch.ChunkedEntries != 1 ||
+		batch.FailedEntries != 2 || batch.ParseFailedEntries != 1 || batch.ChunkFailedEntries != 1 ||
+		batch.SkippedEntries != 1 {
+		t.Fatalf("counts = %+v", batch)
 	}
 }
 
@@ -551,7 +658,7 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParserRouting: %v", err)
 	}
-	if rc.Default != "parser" || len(rc.Routing) == 0 || rc.Fallback.Enabled {
+	if rc.Default != "internal" || len(rc.Routing) == 0 || rc.Fallback.Enabled {
 		t.Fatalf("initial routing = %+v", rc)
 	}
 	if len(engines) != 2 {
@@ -564,39 +671,39 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	}
 
 	next := parser.RoutingConfig{
-		Default:  "parser",
-		Routing:  map[string]string{".pdf": "parser", "TXT": "parser"},
-		Rules:    []string{"doc*:parser", "xls:parser"},
+		Default:  "internal",
+		Routing:  map[string]string{".pdf": "internal", "TXT": "internal"},
+		Rules:    []string{"doc*:internal", "xls:internal"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}
 	updated, err := eng.UpdateParserRouting(ctx, next)
 	if err != nil {
 		t.Fatalf("UpdateParserRouting: %v", err)
 	}
-	if updated.Default != "parser" || updated.Routing[".txt"] != "parser" ||
-		updated.Routing[".pdf"] != "parser" || !updated.Fallback.Enabled || len(updated.Rules) != 2 {
+	if updated.Default != "internal" || updated.Routing[".txt"] != "internal" ||
+		updated.Routing[".pdf"] != "internal" || !updated.Fallback.Enabled || len(updated.Rules) != 2 {
 		t.Fatalf("updated routing = %+v", updated)
 	}
 	got, _, err := eng.ParserRouting(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Default != "parser" || !got.Fallback.Enabled || got.Routing[".txt"] != "parser" {
+	if got.Default != "internal" || !got.Fallback.Enabled || got.Routing[".txt"] != "internal" {
 		t.Fatalf("active routing = %+v", got)
 	}
 	stored, ok, err := LoadParserRouting(ctx, eng.kv)
-	if err != nil || !ok || stored.Default != "parser" || !stored.Fallback.Enabled {
+	if err != nil || !ok || stored.Default != "internal" || !stored.Fallback.Enabled {
 		t.Fatalf("stored routing = %+v ok=%v err=%v", stored, ok, err)
 	}
 
 	if _, err := eng.UpdateParserRouting(ctx, parser.RoutingConfig{
-		Default: "parser",
+		Default: "internal",
 		Routing: map[string]string{".txt": "bogus"},
 	}); err == nil {
 		t.Fatal("expected validation error for unknown engine")
 	}
 	got, _, _ = eng.ParserRouting(ctx)
-	if got.Routing[".txt"] != "parser" || got.Default != "parser" {
+	if got.Routing[".txt"] != "internal" || got.Default != "internal" {
 		t.Fatalf("invalid update changed active routing: %+v", got)
 	}
 
@@ -604,7 +711,7 @@ func TestParserRoutingPersistenceAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResetParserRouting: %v", err)
 	}
-	if reset.Default != "parser" || reset.Fallback.Enabled || reset.Routing[".pdf"] != "docling" {
+	if reset.Default != "internal" || reset.Fallback.Enabled || reset.Routing[".pdf"] != "docling" {
 		t.Fatalf("reset routing = %+v", reset)
 	}
 	if _, ok, err := LoadParserRouting(ctx, eng.kv); err != nil || ok {
@@ -704,19 +811,19 @@ func TestProjectIsolationLifecycleAndRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	updatedRouting, err := eng.UpdateParserRouting(ctx, parser.RoutingConfig{
-		Default:  "parser",
-		Routing:  map[string]string{".md": "parser"},
-		Rules:    []string{"doc*:parser"},
+		Default:  "internal",
+		Routing:  map[string]string{".md": "internal"},
+		Rules:    []string{"doc*:internal"},
 		Fallback: parser.FallbackConfig{Enabled: true},
 	}, "finance")
 	if err != nil {
 		t.Fatalf("UpdateParserRouting finance: %v", err)
 	}
-	if updatedRouting.Default != "parser" || !updatedRouting.Fallback.Enabled {
+	if updatedRouting.Default != "internal" || !updatedRouting.Fallback.Enabled {
 		t.Fatalf("updated finance routing = %+v", updatedRouting)
 	}
 	gotFinanceRouting, _, err := eng.ParserRouting(ctx, "finance")
-	if err != nil || gotFinanceRouting.Default != "parser" || gotFinanceRouting.Routing[".md"] != "parser" || len(gotFinanceRouting.Rules) != 1 {
+	if err != nil || gotFinanceRouting.Default != "internal" || gotFinanceRouting.Routing[".md"] != "internal" || len(gotFinanceRouting.Rules) != 1 {
 		t.Fatalf("finance routing = %+v, err=%v", gotFinanceRouting, err)
 	}
 	gotDefaultRouting, _, err := eng.ParserRouting(ctx, "default")
@@ -733,16 +840,16 @@ func TestProjectIsolationLifecycleAndRouting(t *testing.T) {
 	if err != nil || len(parsed.Documents) != 1 {
 		t.Fatalf("ParseFile finance = %+v, err=%v", parsed, err)
 	}
-	if parsed.Documents[0].ProjectID != "finance" || parsed.Documents[0].Parser != "parser" ||
+	if parsed.Documents[0].ProjectID != "finance" || parsed.Documents[0].Parser != "internal" ||
 		!strings.Contains(filepath.ToSlash(parsed.Documents[0].BlocksPath), "/finance/") {
-		t.Fatalf("parsed project doc = %+v, want parser parser and /finance/ path", parsed.Documents[0])
+		t.Fatalf("parsed project doc = %+v, want internal parser and /finance/ path", parsed.Documents[0])
 	}
 	if _, err := eng.ChunkParsedDocuments(ctx, parsed.Documents, IngestOptions{ProjectID: "finance", Strategy: "P"}); err != nil {
 		t.Fatalf("ChunkParsedDocuments finance: %v", err)
 	}
 	parsedDefault, err := eng.ParseFile(ctx, src, "route.md", IngestOptions{})
-	if err != nil || len(parsedDefault.Documents) != 1 || parsedDefault.Documents[0].Parser != "parser" {
-		t.Fatalf("ParseFile default = %+v, err=%v, want parser parser", parsedDefault, err)
+	if err != nil || len(parsedDefault.Documents) != 1 || parsedDefault.Documents[0].Parser != "internal" {
+		t.Fatalf("ParseFile default = %+v, err=%v, want internal parser", parsedDefault, err)
 	}
 
 	// Project update and deletion.

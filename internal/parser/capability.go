@@ -82,7 +82,7 @@ func IsPlainText(ext string) bool { return containsStr(PlainTextExtensions(), no
 func BuiltinEngineSpecs(cfg Config) []EngineSpec {
 	parserExts := append(AdvancedExtensions(), mailExtensions...)
 	return []EngineSpec{
-		{Name: "parser", Extensions: parserExts},
+		{Name: "internal", Extensions: parserExts},
 		{
 			Name:       "docling",
 			Extensions: DoclingExtensions(cfg.Docling.ExtraSuffixes),

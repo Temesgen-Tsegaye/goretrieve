@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Background,
   BackgroundVariant,
@@ -12,8 +13,9 @@ import {
   type Node,
   type NodeProps,
   type NodeTypes,
+  type ReactFlowInstance,
 } from "@xyflow/react";
-import { IconAlert, IconTrash, IconUpload, IconX } from "@/components/icons";
+import { IconAlert, IconMaximize, IconMinimize, IconTrash, IconUpload, IconX } from "@/components/icons";
 import { api, type IngestDetail, type IngestEntry } from "@/lib/api";
 
 type TreeNode = {
@@ -173,7 +175,9 @@ function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | P
       entry?.status === "passed" && entry.chunks
         ? `Indexed · ${entry.chunks} chunks`
         : entry?.status === "failed"
-          ? "Failed · click to replace"
+          ? entry.failed_phase === "chunk"
+            ? "Chunk failed · click to update"
+            : "Ingest failed · click to replace"
           : entry?.status === "skipped"
             ? "Skipped"
             : node.children.length > 0
@@ -294,49 +298,107 @@ export function IngestCanvas({
   compact?: boolean;
 }) {
   const [replacing, setReplacing] = useState<IngestEntry | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const flowRef = useRef<ReactFlowInstance<IngestFlowNode, Edge> | null>(null);
   const root = useMemo(() => buildTree(batchName, entries), [batchName, entries]);
   const flow = useMemo(() => toFlow(root, onDeleteEntry), [root, onDeleteEntry]);
 
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [fullscreen]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      flowRef.current?.fitView({ padding: 0.2 });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [fullscreen]);
+
+  const instructions =
+    "Ingest tree · drag to pan · scroll or use controls to zoom · click a failed node to replace · double-click any node to update it";
+
+  const canvas = (isFullscreen: boolean) => (
+    <div
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-[60] flex h-dvh w-screen flex-col overflow-hidden bg-zinc-950"
+          : "overflow-hidden rounded-xl border border-white/[0.07] bg-zinc-950/50"
+      }
+    >
+      <div
+        className={`flex items-center justify-between gap-3 ${
+          isFullscreen ? "border-b border-white/[0.07] px-4 py-2.5" : "px-3 pt-2"
+        }`}
+      >
+        <div className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          {instructions}
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary shrink-0 px-2.5 py-1 text-[11px]"
+          onClick={() => setFullscreen(!isFullscreen)}
+          title={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
+          aria-label={isFullscreen ? "Exit full screen" : "Enter full screen"}
+        >
+          {isFullscreen ? <IconMinimize className="h-3.5 w-3.5" /> : <IconMaximize className="h-3.5 w-3.5" />}
+          {isFullscreen ? "Exit full screen" : "Full screen"}
+        </button>
+      </div>
+      <div
+        className={isFullscreen ? "relative min-h-0 flex-1" : undefined}
+        style={isFullscreen ? undefined : { width: "100%", height: compact ? 420 : 560 }}
+      >
+        <ReactFlow
+          nodes={flow.nodes}
+          edges={flow.edges}
+          nodeTypes={nodeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.2 }}
+          minZoom={0.35}
+          maxZoom={2}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={false}
+          proOptions={{ hideAttribution: true }}
+          onInit={(instance) => {
+            flowRef.current = instance;
+          }}
+          onNodeClick={(_, node) => {
+            const data = node.data as IngestNodeData;
+            const entry = data.entry;
+            if (!entry) return;
+            if (entry.status === "failed" && entry.id) {
+              setReplacing(entry);
+            }
+          }}
+          onNodeDoubleClick={(_, node) => {
+            const data = node.data as IngestNodeData;
+            const entry = data.entry;
+            if (entry?.id && entry.status !== "pending" && entry.status !== "processing") {
+              setReplacing(entry);
+            }
+          }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#3f3f46" />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
+    </div>
+  );
+
   return (
     <div>
-      <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-zinc-950/50">
-        <div className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-          Ingest tree · drag to pan · scroll or use controls to zoom · click a failed node to replace · double-click any node to update it
-        </div>
-        <div style={{ width: "100%", height: compact ? 420 : 560 }}>
-          <ReactFlow
-            nodes={flow.nodes}
-            edges={flow.edges}
-            nodeTypes={nodeTypes}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            minZoom={0.35}
-            maxZoom={2}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            elementsSelectable={false}
-            proOptions={{ hideAttribution: true }}
-            onNodeClick={(_, node) => {
-              const data = node.data as IngestNodeData;
-              const entry = data.entry;
-              if (!entry) return;
-              if (entry.status === "failed" && entry.id) {
-                setReplacing(entry);
-              }
-            }}
-            onNodeDoubleClick={(_, node) => {
-              const data = node.data as IngestNodeData;
-              const entry = data.entry;
-              if (entry?.id && entry.status !== "pending" && entry.status !== "processing") {
-                setReplacing(entry);
-              }
-            }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#3f3f46" />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </div>
-      </div>
+      {fullscreen ? createPortal(canvas(true), document.body) : canvas(false)}
 
       {replacing ? (
         <ReplaceEntryDialog
@@ -389,8 +451,10 @@ export function ReplaceEntryDialog({
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4" role="dialog" aria-modal="true">
       <button type="button" aria-label="Close replacement dialog" className="absolute inset-0 bg-black/70" onClick={onClose} />
       <div className="relative w-full max-w-lg rounded-2xl border border-white/10 bg-zinc-950 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
@@ -450,6 +514,7 @@ export function ReplaceEntryDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

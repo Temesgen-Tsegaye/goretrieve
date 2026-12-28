@@ -90,24 +90,24 @@ type ConverterConfig struct {
 // Docling.
 func Default() Config {
 	return Config{
-		Default: "parser",
+		Default: "internal",
 		Routing: map[string]string{
-			".md":    "parser",
-			".mdx":   "parser",
-			".html":  "parser",
-			".htm":   "parser",
-			".xhtml": "parser",
-			".csv":   "parser",
-			".tsv":   "parser",
-			".docx":  "parser",
-			".odt":   "parser",
-			".ods":   "parser",
-			".odp":   "parser",
-			".pptx":  "parser",
-			".xlsx":  "parser",
-			".epub":  "parser",
-			".eml":   "parser",
-			".mbox":  "parser",
+			".md":    "internal",
+			".mdx":   "internal",
+			".html":  "internal",
+			".htm":   "internal",
+			".xhtml": "internal",
+			".csv":   "internal",
+			".tsv":   "internal",
+			".docx":  "internal",
+			".odt":   "internal",
+			".ods":   "internal",
+			".odp":   "internal",
+			".pptx":  "internal",
+			".xlsx":  "internal",
+			".epub":  "internal",
+			".eml":   "internal",
+			".mbox":  "internal",
 
 			".pdf":  "docling",
 			".png":  "docling",
@@ -121,9 +121,9 @@ func Default() Config {
 
 			// Legacy Office: .doc/.xls have a pure-Go library parser; .ppt/.rtf
 			// need Docling/LibreOffice or the optional local converter.
-			".doc": "parser",
+			".doc": "internal",
 			".ppt": "docling",
-			".xls": "parser",
+			".xls": "internal",
 			".rtf": "docling",
 		},
 		Fallback: FallbackConfig{Enabled: false},
@@ -180,7 +180,7 @@ func (c *Config) SetRoutingConfig(rc RoutingConfig) {
 // normalize lowercases keys/values and ensures routing keys carry a leading dot.
 func (c *Config) normalize() {
 	if strings.TrimSpace(c.Default) == "" {
-		c.Default = "parser"
+		c.Default = "internal"
 	}
 	c.Default = normalizeEngineName(c.Default)
 

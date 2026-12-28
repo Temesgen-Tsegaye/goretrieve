@@ -112,6 +112,7 @@ export interface IngestResult {
 export interface IngestIssue {
   file: string;
   message: string;
+  phase?: "parse" | "chunk";
 }
 
 export type IngestEntryStatus = "pending" | "processing" | "parsed" | "passed" | "failed" | "skipped";
@@ -152,6 +153,8 @@ export interface UploadJob {
   entries: IngestEntry[];
   results?: IngestResult[];
   errors?: IngestIssue[];
+  parse_errors?: IngestIssue[];
+  chunk_errors?: IngestIssue[];
   skipped?: IngestIssue[];
   error?: string;
   duration_ms?: number;
@@ -180,6 +183,8 @@ export interface IngestBatch {
   parsed_entries: number;
   chunked_entries: number;
   failed_entries: number;
+  parse_failed_entries: number;
+  chunk_failed_entries: number;
   skipped_entries: number;
   created_at: number;
   updated_at: number;

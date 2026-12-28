@@ -627,19 +627,29 @@ export function IngestView() {
                       {ingest.failed_entries ? (
                         <>
                           {" · "}
-                          <span className="text-red-300">{formatNumber(ingest.failed_entries)} failed</span>
+                          <span className="text-red-300">
+                            {formatNumber(ingest.failed_entries)} failed
+                            {ingest.parse_failed_entries || ingest.chunk_failed_entries ? (
+                              <span className="text-zinc-500">
+                                {" "}
+                                ({formatNumber(ingest.parse_failed_entries ?? 0)} ingest ·{" "}
+                                {formatNumber(ingest.chunk_failed_entries ?? 0)} chunk)
+                              </span>
+                            ) : null}
+                          </span>
                         </>
                       ) : null}
                     </td>
                     <td className="px-3 py-3.5 text-xs text-zinc-500">{formatTimestamp(ingest.created_at)}</td>
                     <td className="px-5 py-3.5 sm:px-6">
                       <div className="flex items-center justify-end gap-1.5">
-                        {ingest.parsed_entries > ingest.chunked_entries ? (
+                        {(ingest.status === "parsed" || ingest.status === "parsed_with_errors") &&
+                        ingest.parsed_entries > ingest.chunked_entries ? (
                           <button
                             type="button"
                             className="btn btn-primary px-3 py-1.5 text-xs"
                             onClick={() => void chunkIngest(ingest.id)}
-                            disabled={chunkingIngest === ingest.id || ingest.status === "chunking" || ingest.status === "parsing"}
+                            disabled={chunkingIngest === ingest.id}
                           >
                             {chunkingIngest === ingest.id ? (
                               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-950/30 border-t-zinc-950" />
@@ -1089,6 +1099,8 @@ function UploadJobPanel({
   const chunkPhase = job.phase === "chunk";
   const done = counts.parsed + counts.passed + counts.failed + counts.skipped;
   const failedEntries = entries.filter((entry) => entry.status === "failed");
+  const parseFailedEntries = failedEntries.filter((entry) => entry.failed_phase !== "chunk");
+  const chunkFailedEntries = failedEntries.filter((entry) => entry.failed_phase === "chunk");
   const skippedEntries = entries.filter((entry) => entry.status === "skipped");
   const title = failed
     ? chunkPhase
@@ -1166,19 +1178,38 @@ function UploadJobPanel({
         </div>
       ) : null}
 
-      {failedEntries.length > 0 ? (
+      {parseFailedEntries.length > 0 ? (
         <div className="mt-4 space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-red-300">
-            Failed files ({failedEntries.length})
+            Ingest failed files ({parseFailedEntries.length}) · skipped from chunking
           </h3>
-          {failedEntries.map((entry, i) => (
+          {parseFailedEntries.map((entry, i) => (
             <div
-              key={`failed-${i}-${entry.file}`}
+              key={`parse-failed-${i}-${entry.file}`}
               className="rounded-xl border border-red-400/25 bg-red-400/[0.07] px-3.5 py-2.5"
             >
               <div className="break-all font-mono text-xs font-medium text-red-100">{entry.file}</div>
               {entry.error ? (
                 <div className="mt-1 break-words text-xs leading-relaxed text-red-200/80">{entry.error}</div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {chunkFailedEntries.length > 0 ? (
+        <div className="mt-4 space-y-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-300">
+            Chunking failed files ({chunkFailedEntries.length}) · parsed but not indexed
+          </h3>
+          {chunkFailedEntries.map((entry, i) => (
+            <div
+              key={`chunk-failed-${i}-${entry.file}`}
+              className="rounded-xl border border-rose-400/25 bg-rose-400/[0.07] px-3.5 py-2.5"
+            >
+              <div className="break-all font-mono text-xs font-medium text-rose-100">{entry.file}</div>
+              {entry.error ? (
+                <div className="mt-1 break-words text-xs leading-relaxed text-rose-200/80">{entry.error}</div>
               ) : null}
             </div>
           ))}
