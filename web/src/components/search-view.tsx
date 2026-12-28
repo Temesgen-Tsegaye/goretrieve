@@ -31,6 +31,8 @@ interface ExecuteArgs {
 
 function modeLabel(mode: string): string {
   switch (mode) {
+    case "auto":
+      return "Auto";
     case "hybrid":
       return "Hybrid";
     case "keyword":
@@ -47,12 +49,10 @@ function modeLabel(mode: string): string {
 export function SearchView() {
   const searchParams = useSearchParams();
   const initialQuery = (searchParams.get("q") ?? "").trim();
-  const initialMode = searchParams.get("mode") ?? "";
   const initialDocID = searchParams.get("doc_id") ?? "";
   const initialTopK = searchParams.get("top_k") ?? "";
 
   const [query, setQuery] = useState(initialQuery);
-  const [mode, setMode] = useState(initialMode);
   const [topKInput, setTopKInput] = useState(initialTopK);
   const [docID, setDocID] = useState(initialDocID);
   const [useAnswer, setUseAnswer] = useState(false);
@@ -114,7 +114,7 @@ export function SearchView() {
     let cancelled = false;
     fetchSearchResults({
       query: initialQuery,
-      mode: initialMode || "hybrid",
+      mode: "auto",
       topK: Number.isFinite(parsedK) && parsedK > 0 ? parsedK : 0,
       docID: initialDocID,
       answer: false,
@@ -131,9 +131,8 @@ export function SearchView() {
     return () => {
       cancelled = true;
     };
-  }, [initialQuery, initialMode, initialDocID, initialTopK, fetchSearchResults]);
+  }, [initialQuery, initialDocID, initialTopK, fetchSearchResults]);
 
-  const effectiveMode = mode || config?.default_mode || "hybrid";
   const maxTopK = config?.max_top_k ?? 50;
   const defaultTopK = config?.default_top_k ?? 8;
   const llmAvailable = Boolean(config?.llm_available);
@@ -154,27 +153,25 @@ export function SearchView() {
       setError(`Top K must be a whole number between 1 and ${maxTopK}.`);
       return;
     }
-    void executeSearch({ query, mode: effectiveMode, topK, docID, answer: wantsAnswer });
+    void executeSearch({ query, mode: "auto", topK, docID, answer: wantsAnswer });
   }
 
   function runExample(example: string) {
     setQuery(example);
     const topK = resolveTopK() ?? defaultTopK;
-    void executeSearch({ query: example, mode: effectiveMode, topK, docID, answer: wantsAnswer });
+    void executeSearch({ query: example, mode: "auto", topK, docID, answer: wantsAnswer });
   }
 
   function clearDocFilter() {
     setDocID("");
   }
 
-  const modeChoices = config?.supported_modes ?? ["hybrid", "keyword", "vector"];
-
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="Retrieval"
         title="Search"
-        description="Run hybrid, keyword, vector or graph retrieval over chunked documents. Toggle answer generation to synthesize a cited response from the retrieved context."
+        description="The retrieval agent chooses the best strategy for each question (keyword, vector, hybrid or graph) before searching your documents. Toggle answer generation to synthesize a cited response."
       />
 
       <section className="card overflow-hidden">
@@ -213,21 +210,11 @@ export function SearchView() {
 
           <div className="grid gap-4 border-t border-white/[0.06] pt-4 sm:grid-cols-2">
             <div>
-              <label className="label" htmlFor="search-mode">
-                Retrieval mode
-              </label>
-              <select
-                id="search-mode"
-                className="field"
-                value={effectiveMode}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                {modeChoices.map((m) => (
-                  <option key={m} value={m}>
-                    {modeLabel(m)}
-                  </option>
-                ))}
-              </select>
+              <span className="label">Retrieval strategy</span>
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.04] px-3.5 py-2.5 text-sm text-emerald-100">
+                <IconSparkles className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span>Auto — agent chooses keyword, vector, hybrid or graph per question</span>
+              </div>
             </div>
             <div>
               <label className="label" htmlFor="search-topk">
@@ -332,8 +319,13 @@ export function SearchView() {
           <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
               <span className="chip border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
-                {modeLabel(result.mode)}
+                Auto → {modeLabel(result.mode)}
               </span>
+              {result.mode_reason ? (
+                <span className="chip max-w-md truncate" title={result.mode_reason}>
+                  {result.mode_reason}
+                </span>
+              ) : null}
               <span className="chip">{formatNumber(result.hits.length)} hits</span>
               <span className="chip">{formatNumber(result.tokens)} context tokens</span>
               <span className="chip">{formatNumber(result.took_ms)} ms</span>
@@ -391,12 +383,12 @@ export function SearchView() {
                 action={
                   <button type="button" className="btn btn-secondary" onClick={() => void executeSearch({
                     query: result.query,
-                    mode: "hybrid",
+                    mode: "auto",
                     topK: defaultTopK,
                     docID: "",
                     answer: false,
                   })}>
-                    Retry hybrid search on all documents
+                    Retry auto search on all documents
                   </button>
                 }
               />
@@ -409,7 +401,7 @@ export function SearchView() {
         <EmptyState
           icon={<IconLayers className="h-5 w-5" />}
           title="Retrieve grounded context"
-          description="Enter a question or phrase above. Hybrid mode blends BM25 keyword scores, vector similarity and graph expansion; retrieve chunks alone or generate a cited answer when an answer model is configured."
+          description="Enter a question or phrase above. The retrieval agent selects keyword, vector, hybrid or graph automatically; retrieve chunks alone or generate a cited answer when an answer model is configured."
           action={
             <Link href="/ingest" className="btn btn-primary">
               Ingest a document

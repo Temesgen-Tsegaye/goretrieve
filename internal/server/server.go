@@ -438,12 +438,14 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				return
 			}
 			out := gin.H{
-				"query":   res.Query,
-				"mode":    res.Mode,
-				"hits":    res.Hits,
-				"context": res.Context,
-				"tokens":  res.Tokens,
-				"took_ms": res.TookMS,
+				"query":          res.Query,
+				"mode":           res.Mode,
+				"requested_mode": res.RequestedMode,
+				"mode_reason":    res.ModeReason,
+				"hits":           res.Hits,
+				"context":        res.Context,
+				"tokens":         res.Tokens,
+				"took_ms":        res.TookMS,
 			}
 			if ans != nil {
 				out["answer"] = ans.Answer
@@ -585,9 +587,9 @@ func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	switch mode {
-	case "", "keyword", "naive", "vector", "hybrid", "graph":
+	case "", "auto", "keyword", "naive", "vector", "hybrid", "graph":
 	default:
-		return req, retrieval.Options{}, errors.New("mode must be hybrid, keyword, vector or graph")
+		return req, retrieval.Options{}, errors.New("mode must be auto, hybrid, keyword, vector or graph")
 	}
 	projectID := strings.TrimSpace(req.ProjectID)
 	if projectID == "" {

@@ -295,6 +295,8 @@ export interface SearchHit {
 export interface RetrieveResult {
   query: string;
   mode: string;
+  requested_mode?: string;
+  mode_reason?: string;
   hits: SearchHit[];
   context: string;
   tokens: number;

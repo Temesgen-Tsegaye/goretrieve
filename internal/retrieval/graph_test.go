@@ -88,6 +88,56 @@ func TestGraphSearchAndHybridExpansion(t *testing.T) {
 	}
 }
 
+func TestAutoModeChoosesRetrievalStrategy(t *testing.T) {
+	ctx := context.Background()
+	kv := chunking.NewMemoryKVStore()
+	vec := chunking.NewMemoryVectorStore()
+	emb := embedding.NewLocal(256)
+	graph := chunking.NewMemoryGraphStore()
+	r := New(kv, vec, emb, chunking.RuneTokenizer{}, Config{
+		DefaultMode:   ModeAuto,
+		DefaultTopK:   5,
+		MaxTopK:       10,
+		VectorWeight:  0.5,
+		KeywordWeight: 0.5,
+		TokenBudget:   500,
+		GraphWeight:   0.3,
+		GraphMaxHops:  1,
+		GraphTopK:     8,
+	}, graph)
+	seedCorpus(t, r, kv, vec, []testDoc{
+		{"a-1", "a", "Hanna Tesfaye joined as Fleet Manager on 1 October 2026."},
+		{"b-1", "b", "The 2027 budget is ETB 52 million."},
+	})
+	if err := graph.UpsertGraph(ctx, "default",
+		[]chunking.Entity{
+			{Name: "Hanna Tesfaye", SourceIDs: []string{"a-1"}},
+			{Name: "Fleet Manager", SourceIDs: []string{"a-1"}},
+		},
+		[]chunking.Relation{{Source: "Hanna Tesfaye", Target: "Fleet Manager", SourceIDs: []string{"a-1"}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Search(ctx, "Who is the current Fleet Manager?", Options{Mode: ModeAuto, TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != ModeGraph || res.RequestedMode != ModeAuto || res.ModeReason == "" {
+		t.Fatalf("auto decision = mode %q requested %q reason %q", res.Mode, res.RequestedMode, res.ModeReason)
+	}
+	if len(res.Hits) == 0 || res.Hits[0].ChunkID != "a-1" {
+		t.Fatalf("graph auto hits = %+v", res.Hits)
+	}
+	// Exact identifiers/numbers route to keyword search.
+	res, err = r.Search(ctx, "What is ticket TKT-13?", Options{Mode: ModeAuto, TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != ModeKeyword {
+		t.Fatalf("exact lookup selected %q, want keyword", res.Mode)
+	}
+}
+
 func TestGraphModeUsesEntityVectors(t *testing.T) {
 	ctx := context.Background()
 	kv := chunking.NewMemoryKVStore()

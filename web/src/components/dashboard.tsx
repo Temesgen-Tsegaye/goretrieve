@@ -63,14 +63,12 @@ export function Dashboard() {
     }
   }
 
-  const quickModes = config?.supported_modes ?? ["hybrid", "keyword", "vector"];
-
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="Workspace"
         title="Overview"
-        description="Ingest documents into a GraphRAG index, inspect chunks and entities, and retrieve grounded context with hybrid keyword, vector and graph search."
+        description="Ingest documents into a GraphRAG index, inspect chunks and entities, and retrieve grounded context with automatic agent-selected keyword, vector, hybrid or graph search."
         actions={
           <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={loading}>
             <IconRefresh className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -138,16 +136,7 @@ export function Dashboard() {
                 className="field flex-1"
                 autoComplete="off"
               />
-              <label className="sr-only" htmlFor="quick-mode">
-                Retrieval mode
-              </label>
-              <select id="quick-mode" name="mode" defaultValue={config?.default_mode ?? "hybrid"} className="field sm:w-36">
-                {quickModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode.charAt(0).toUpperCase() + mode.slice(1)}
-                  </option>
-                ))}
-              </select>
+              <input type="hidden" name="mode" value="auto" />
               <button type="submit" className="btn btn-primary sm:px-5">
                 <IconSearch className="h-4 w-4" />
                 Search

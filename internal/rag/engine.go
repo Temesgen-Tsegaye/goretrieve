@@ -411,6 +411,7 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		GraphMaxHops:  cfg.Graph.MaxHops,
 		GraphWeight:   cfg.Graph.Weight,
 		GraphTopK:     cfg.Graph.EntityTopK,
+		Planner:       newRetrievalModePlanner(e.chat),
 	}, e.graph)
 
 	if parserCfg.Converter.Enabled {
@@ -502,7 +503,7 @@ func (e *Engine) Info() Info {
 		OutputDir:               e.outputDir,
 		OriginalsDir:            e.originalDir,
 		SupportedStrategies:     []string{"F", "R", "V", "P", "C"},
-		SupportedModes:          []string{"hybrid", "keyword", "vector", "graph"},
+		SupportedModes:          []string{"auto", "hybrid", "keyword", "vector", "graph"},
 		SupportedProcessOptions: []string{"i", "t", "e", "!"},
 	}
 }

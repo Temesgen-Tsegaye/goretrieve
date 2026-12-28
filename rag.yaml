@@ -119,7 +119,7 @@ chunking:
   min_mm_description_tokens: 100
 
 retrieval:
-  default_mode: hybrid # hybrid | keyword | vector
+  default_mode: auto # auto | hybrid | keyword | vector | graph
   default_top_k: 8
   max_top_k: 50
   vector_weight: 0.6

@@ -20,29 +20,44 @@ import (
 
 // Retrieval modes.
 const (
+	ModeAuto    = "auto"
 	ModeKeyword = "keyword"
 	ModeVector  = "vector"
 	ModeHybrid  = "hybrid"
 	ModeGraph   = "graph"
 )
 
+// ModeDecision is the retrieval strategy chosen for one query.
+type ModeDecision struct {
+	Mode   string `json:"mode"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ModePlanner chooses the best retrieval mode for a question. Implementations
+// may use an LLM; the retriever falls back to a deterministic heuristic when
+// the planner is unavailable or returns an invalid decision.
+type ModePlanner interface {
+	Plan(ctx context.Context, query string) (ModeDecision, error)
+}
+
 // Config tunes retrieval behaviour.
 type Config struct {
-	DefaultMode   string  `yaml:"default_mode" json:"default_mode"`
-	DefaultTopK   int     `yaml:"default_top_k" json:"default_top_k"`
-	MaxTopK       int     `yaml:"max_top_k" json:"max_top_k"`
-	VectorWeight  float64 `yaml:"vector_weight" json:"vector_weight"`
-	KeywordWeight float64 `yaml:"keyword_weight" json:"keyword_weight"`
-	TokenBudget   int     `yaml:"token_budget" json:"token_budget"`
-	GraphWeight   float64 `yaml:"graph_weight" json:"graph_weight"`
-	GraphMaxHops  int     `yaml:"graph_max_hops" json:"graph_max_hops"`
-	GraphTopK     int     `yaml:"graph_top_k" json:"graph_top_k"`
+	DefaultMode   string      `yaml:"default_mode" json:"default_mode"`
+	DefaultTopK   int         `yaml:"default_top_k" json:"default_top_k"`
+	MaxTopK       int         `yaml:"max_top_k" json:"max_top_k"`
+	VectorWeight  float64     `yaml:"vector_weight" json:"vector_weight"`
+	KeywordWeight float64     `yaml:"keyword_weight" json:"keyword_weight"`
+	TokenBudget   int         `yaml:"token_budget" json:"token_budget"`
+	GraphWeight   float64     `yaml:"graph_weight" json:"graph_weight"`
+	GraphMaxHops  int         `yaml:"graph_max_hops" json:"graph_max_hops"`
+	GraphTopK     int         `yaml:"graph_top_k" json:"graph_top_k"`
+	Planner       ModePlanner `yaml:"-" json:"-"`
 }
 
 // DefaultConfig returns sensible retrieval defaults.
 func DefaultConfig() Config {
 	return Config{
-		DefaultMode:   ModeHybrid,
+		DefaultMode:   ModeAuto,
 		DefaultTopK:   8,
 		MaxTopK:       50,
 		VectorWeight:  0.6,
@@ -62,7 +77,7 @@ func (c Config) Normalize() Config {
 	}
 	c.DefaultMode = strings.ToLower(strings.TrimSpace(c.DefaultMode))
 	switch c.DefaultMode {
-	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph, "naive":
+	case ModeAuto, ModeKeyword, ModeVector, ModeHybrid, ModeGraph, "naive":
 	default:
 		c.DefaultMode = d.DefaultMode
 	}
@@ -127,12 +142,14 @@ type Hit struct {
 
 // Result is the response of a retrieval query.
 type Result struct {
-	Query   string `json:"query"`
-	Mode    string `json:"mode"`
-	Hits    []Hit  `json:"hits"`
-	Context string `json:"context"`
-	Tokens  int    `json:"tokens"`
-	TookMS  int64  `json:"took_ms"`
+	Query         string `json:"query"`
+	Mode          string `json:"mode"`
+	RequestedMode string `json:"requested_mode,omitempty"`
+	ModeReason    string `json:"mode_reason,omitempty"`
+	Hits          []Hit  `json:"hits"`
+	Context       string `json:"context"`
+	Tokens        int    `json:"tokens"`
+	TookMS        int64  `json:"took_ms"`
 }
 
 // Retriever searches text chunks. The BM25 index is built lazily from the KV
@@ -195,17 +212,40 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 	if query == "" {
 		return nil, errors.New("retrieval: query is required")
 	}
-	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
-	if mode == "" {
-		mode = r.cfg.DefaultMode
+	requestedMode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if requestedMode == "" {
+		requestedMode = r.cfg.DefaultMode
 	}
-	if mode == "naive" {
-		mode = ModeKeyword
+	if requestedMode == "naive" {
+		requestedMode = ModeKeyword
+	}
+	mode := requestedMode
+	modeReason := ""
+	if requestedMode == ModeAuto {
+		decision := HeuristicModePlan(query)
+		if r.cfg.Planner != nil {
+			if planned, perr := r.cfg.Planner.Plan(ctx, query); perr == nil {
+				planned.Mode = strings.ToLower(strings.TrimSpace(planned.Mode))
+				if validMode(planned.Mode) {
+					decision = planned
+				}
+			}
+		}
+		mode = decision.Mode
+		modeReason = decision.Reason
+		if !r.modeAvailable(mode) {
+			fallback := ModeHybrid
+			if !r.modeAvailable(fallback) {
+				fallback = ModeKeyword
+			}
+			modeReason = strings.TrimSpace(modeReason + "; " + mode + " unavailable, using " + fallback)
+			mode = fallback
+		}
 	}
 	switch mode {
 	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph:
 	default:
-		return nil, fmt.Errorf("retrieval: unsupported mode %q (use keyword, vector, hybrid or graph)", opts.Mode)
+		return nil, fmt.Errorf("retrieval: unsupported mode %q (use auto, keyword, vector, hybrid or graph)", opts.Mode)
 	}
 	topK := opts.TopK
 	if topK <= 0 {
@@ -239,13 +279,84 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 	}
 	contextText, tokens := BuildContext(hits, r.cfg.TokenBudget, r.tokenizer)
 	return &Result{
-		Query:   query,
-		Mode:    mode,
-		Hits:    hits,
-		Context: contextText,
-		Tokens:  tokens,
-		TookMS:  time.Since(start).Milliseconds(),
+		Query:         query,
+		Mode:          mode,
+		RequestedMode: requestedMode,
+		ModeReason:    modeReason,
+		Hits:          hits,
+		Context:       contextText,
+		Tokens:        tokens,
+		TookMS:        time.Since(start).Milliseconds(),
 	}, nil
+}
+
+func validMode(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Retriever) modeAvailable(mode string) bool {
+	switch mode {
+	case ModeKeyword:
+		return true
+	case ModeGraph:
+		return r.graph != nil
+	case ModeVector:
+		return r.embedder != nil
+	case ModeHybrid:
+		return r.embedder != nil
+	default:
+		return false
+	}
+}
+
+// HeuristicModePlan is the deterministic fallback strategy selector used when
+// no LLM planner is configured or the planner fails.
+func HeuristicModePlan(query string) ModeDecision {
+	lower := strings.ToLower(strings.TrimSpace(query))
+	hasAny := func(cues ...string) bool {
+		for _, cue := range cues {
+			if strings.Contains(lower, cue) {
+				return true
+			}
+		}
+		return false
+	}
+	if hasAny(
+		"relationship", "related to", "connected", "connection", "between ",
+		"reports to", "report to", "who reports", "who works", "works at", "works for",
+		"who leads", "leads ", "leader of", "owner of", "owns ", "sponsor", "replaces",
+		"replaced", "successor", "predecessor", "founder", "founded", "who is the current",
+		"current fleet", "who is the fleet", "manager of", "head of", "supplier", "supplies",
+	) {
+		return ModeDecision{Mode: ModeGraph, Reason: "entity/relationship question routed to graph traversal"}
+	}
+	trimmed := strings.TrimSpace(query)
+	quoted := strings.Contains(trimmed, "\"") || strings.Contains(trimmed, "'")
+	hasDigit := false
+	for _, r := range trimmed {
+		if r >= '0' && r <= '9' {
+			hasDigit = true
+			break
+		}
+	}
+	if quoted || hasDigit || hasAny(
+		"exact", "ticket", "id ", "code", "invoice", "receipt", "how much", "how many",
+		"when was", "what date", "which date", "email address", "phone",
+	) {
+		return ModeDecision{Mode: ModeKeyword, Reason: "exact/named lookup routed to BM25 keyword search"}
+	}
+	if hasAny(
+		"explain", "meaning", "why ", "describe", "summarize", "summary", "similar",
+		"concept", "overview", "compare", "difference", "how does", "what does",
+	) {
+		return ModeDecision{Mode: ModeHybrid, Reason: "conceptual question routed to hybrid retrieval"}
+	}
+	return ModeDecision{Mode: ModeHybrid, Reason: "general question routed to hybrid retrieval"}
 }
 
 func (r *Retriever) keywordSearch(ctx context.Context, query string, topK int, docID string) ([]Hit, error) {
@@ -452,24 +563,6 @@ func (r *Retriever) graphSearch(ctx context.Context, query string, topK int, doc
 		seen[key] = true
 		seedNames = append(seedNames, name)
 	}
-	if r.embedder != nil && r.vector != nil {
-		vecs, err := r.embedder.Embed(ctx, []string{query})
-		if err == nil && len(vecs) == 1 {
-			limit := r.cfg.GraphTopK * 2
-			if limit < r.cfg.GraphTopK {
-				limit = r.cfg.GraphTopK
-			}
-			if hits, qerr := r.vector.Query(ctx, chunking.NSEntitiesVDB, vecs[0], limit, nil); qerr == nil {
-				for _, h := range hits {
-					if name := metaString(h.Metadata, "name"); name != "" {
-						addSeed(name)
-					} else if strings.HasPrefix(h.ID, "entity:") {
-						addSeed(strings.TrimPrefix(h.ID, "entity:"))
-					}
-				}
-			}
-		}
-	}
 	entities, err := r.graph.ListEntities(ctx, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("retrieval: list graph entities: %w", err)
@@ -483,6 +576,9 @@ func (r *Retriever) graphSearch(ctx context.Context, query string, topK int, doc
 			queryTokens[tok] = true
 		}
 	}
+	// Prefer exact/lexical entity-name matches over semantic vector hits.
+	// Otherwise unrelated top-K entity vectors can crowd out the entity
+	// explicitly named in the question (for example "Fleet Manager").
 	for _, e := range entities {
 		if len(seedNames) >= r.cfg.GraphTopK*2 {
 			break
@@ -499,6 +595,26 @@ func (r *Retriever) graphSearch(ctx context.Context, query string, topK int, doc
 			if strings.Contains(norm, tok) || strings.Contains(tok, norm) {
 				addSeed(e.Name)
 				break
+			}
+		}
+	}
+	// Use semantic entity-vector seeds only when no entity name matched the
+	// query lexically.
+	if len(seedNames) == 0 && r.embedder != nil && r.vector != nil {
+		vecs, err := r.embedder.Embed(ctx, []string{query})
+		if err == nil && len(vecs) == 1 {
+			limit := r.cfg.GraphTopK * 2
+			if limit < r.cfg.GraphTopK {
+				limit = r.cfg.GraphTopK
+			}
+			if hits, qerr := r.vector.Query(ctx, chunking.NSEntitiesVDB, vecs[0], limit, nil); qerr == nil {
+				for _, h := range hits {
+					if name := metaString(h.Metadata, "name"); name != "" {
+						addSeed(name)
+					} else if strings.HasPrefix(h.ID, "entity:") {
+						addSeed(strings.TrimPrefix(h.ID, "entity:"))
+					}
+				}
 			}
 		}
 	}

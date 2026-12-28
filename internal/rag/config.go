@@ -170,7 +170,7 @@ func DefaultConfig() Config {
 			MinMMDescriptionTokens: 100,
 		},
 		Retrieval: RetrievalConfig{
-			DefaultMode:   "hybrid",
+			DefaultMode:   "auto",
 			DefaultTopK:   8,
 			MaxTopK:       50,
 			VectorWeight:  0.6,
@@ -338,7 +338,7 @@ func (c *Config) Normalize() {
 		c.Retrieval.DefaultMode = "keyword"
 	}
 	switch c.Retrieval.DefaultMode {
-	case "keyword", "vector", "hybrid", "graph":
+	case "auto", "keyword", "vector", "hybrid", "graph":
 	default:
 		c.Retrieval.DefaultMode = d.Retrieval.DefaultMode
 	}

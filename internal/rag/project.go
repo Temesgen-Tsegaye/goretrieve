@@ -600,6 +600,7 @@ func (e *Engine) runtimeFor(projectID string) (*projectRuntime, error) {
 			GraphMaxHops:  e.cfg.Graph.MaxHops,
 			GraphWeight:   e.cfg.Graph.Weight,
 			GraphTopK:     e.cfg.Graph.EntityTopK,
+			Planner:       newRetrievalModePlanner(e.chat),
 		}, e.graph),
 	}
 	if e.runtimes == nil {
