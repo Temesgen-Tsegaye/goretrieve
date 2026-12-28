@@ -22,6 +22,7 @@ import (
 	"goretrieve/internal/app"
 	"goretrieve/internal/chunking"
 	"goretrieve/internal/chunking/adapters/httpembed"
+	neo4jgraph "goretrieve/internal/chunking/adapters/neo4j"
 	"goretrieve/internal/chunking/adapters/postgres"
 	"goretrieve/internal/convert"
 	"goretrieve/internal/embedding"
@@ -37,21 +38,23 @@ var ErrNotFound = errors.New("rag: document not found")
 // Engine is the document service: parsing, chunking, embedding, storage and
 // retrieval share one set of stores and configuration.
 type Engine struct {
-	cfg         Config
-	parserCfg   parser.Config
-	registry    *parser.Registry
-	kv          chunking.KVStore
-	vector      chunking.VectorStore
-	embedder    chunking.Embedder
-	tokenizer   chunking.Tokenizer
-	pipeline    *chunking.Pipeline
-	retriever   *retrieval.Retriever
-	chat        *llm.Client
-	legacyConv  ingest.LegacyConverter
-	outputDir   string
-	originalDir string
-	started     time.Time
-	closers     []func()
+	cfg            Config
+	parserCfg      parser.Config
+	registry       *parser.Registry
+	kv             chunking.KVStore
+	vector         chunking.VectorStore
+	graph          chunking.GraphStore
+	embedder       chunking.Embedder
+	tokenizer      chunking.Tokenizer
+	pipeline       *chunking.Pipeline
+	retriever      *retrieval.Retriever
+	graphExtractor chunking.GraphExtractor
+	chat           *llm.Client
+	legacyConv     ingest.LegacyConverter
+	outputDir      string
+	originalDir    string
+	started        time.Time
+	closers        []func()
 
 	defaultRouting parser.RoutingConfig
 	routingMu      sync.Mutex
@@ -99,6 +102,7 @@ type IngestEntry struct {
 	ReplacementPath string         `json:"replacement_path,omitempty"`
 	SizeBytes       int64          `json:"size_bytes,omitempty"`
 	FailedPhase     string         `json:"failed_phase,omitempty"`
+	Paused          bool           `json:"paused,omitempty"`
 	Metadata        map[string]any `json:"metadata,omitempty"`
 	CreatedAt       int64          `json:"created_at,omitempty"`
 	UpdatedAt       int64          `json:"updated_at,omitempty"`
@@ -122,25 +126,29 @@ type IngestOptions struct {
 	// OnEntry, when set, receives per-entry progress updates (pending entries
 	// are planned by the caller; processing/passed/failed/skipped come from here).
 	OnEntry func(IngestEntry) `json:"-"`
+	// ShouldPause reports whether an entry should be skipped/paused before or
+	// during chunking. OnDocStart receives a cancel function for an in-flight
+	// document so pausing an actively processing entry cancels it gracefully.
+	ShouldPause func(file string) bool                       `json:"-"`
+	OnDocStart  func(file string, cancel context.CancelFunc) `json:"-"`
 }
 
 // IngestResult summarizes a completed ingestion.
 type IngestResult struct {
-	ProjectID     string             `json:"project_id,omitempty"`
-	DocID         string             `json:"doc_id"`
-	FilePath      string             `json:"file_path"`
-	Status        chunking.DocStatus `json:"status"`
-	Chunks        int                `json:"chunks"`
-	Tokens        int                `json:"tokens"`
-	ChunkMethod   string             `json:"chunk_method"`
-	ChunkOpts     string             `json:"chunk_opts,omitempty"`
-	MMChunks      int                `json:"mm_chunks,omitempty"`
-	ParseEngine   string             `json:"parse_engine,omitempty"`
-	ParseFormat   string             `json:"parse_format,omitempty"`
-	SidecarPath   string             `json:"sidecar_path,omitempty"`
-	ExtractedPath string             `json:"extracted_path,omitempty"`
-	DurationMS    int64              `json:"duration_ms"`
-	IngestID      string             `json:"ingest_id,omitempty"`
+	ProjectID     string `json:"project_id,omitempty"`
+	DocID         string `json:"doc_id"`
+	FilePath      string `json:"file_path"`
+	Chunks        int    `json:"chunks"`
+	Tokens        int    `json:"tokens"`
+	ChunkMethod   string `json:"chunk_method"`
+	ChunkOpts     string `json:"chunk_opts,omitempty"`
+	MMChunks      int    `json:"mm_chunks,omitempty"`
+	ParseEngine   string `json:"parse_engine,omitempty"`
+	ParseFormat   string `json:"parse_format,omitempty"`
+	SidecarPath   string `json:"sidecar_path,omitempty"`
+	ExtractedPath string `json:"extracted_path,omitempty"`
+	DurationMS    int64  `json:"duration_ms"`
+	IngestID      string `json:"ingest_id,omitempty"`
 }
 
 // IngestIssue reports an archive entry or file that was not ingested.
@@ -155,6 +163,7 @@ type IngestIssue struct {
 type IngestBatchResult struct {
 	Results  []IngestResult `json:"results"`
 	Errors   []IngestIssue  `json:"errors,omitempty"`
+	Paused   []IngestIssue  `json:"paused,omitempty"`
 	Skipped  []IngestIssue  `json:"skipped,omitempty"`
 	IngestID string         `json:"ingest_id,omitempty"`
 }
@@ -179,21 +188,20 @@ type ParseBatchResult struct {
 
 // DocumentSummary is the list/detail view of a stored document.
 type DocumentSummary struct {
-	ProjectID         string             `json:"project_id,omitempty"`
-	DocID             string             `json:"doc_id"`
-	FilePath          string             `json:"file_path"`
-	Status            chunking.DocStatus `json:"status"`
-	ChunksCount       int                `json:"chunks_count"`
-	ContentLength     int                `json:"content_length"`
-	ContentSummary    string             `json:"content_summary,omitempty"`
-	ErrorMsg          string             `json:"error_msg,omitempty"`
-	ChunkMethod       string             `json:"chunk_method,omitempty"`
-	ParseEngine       string             `json:"parse_engine,omitempty"`
-	ParseFormat       string             `json:"parse_format,omitempty"`
-	ProcessStartTime  int64              `json:"process_start_time,omitempty"`
-	ProcessEndTime    int64              `json:"process_end_time,omitempty"`
-	HardFallbackSplit string             `json:"hard_fallback_split,omitempty"`
-	Metadata          map[string]any     `json:"metadata,omitempty"`
+	ProjectID         string         `json:"project_id,omitempty"`
+	DocID             string         `json:"doc_id"`
+	FilePath          string         `json:"file_path"`
+	ChunksCount       int            `json:"chunks_count"`
+	ContentLength     int            `json:"content_length"`
+	ContentSummary    string         `json:"content_summary,omitempty"`
+	ErrorMsg          string         `json:"error_msg,omitempty"`
+	ChunkMethod       string         `json:"chunk_method,omitempty"`
+	ParseEngine       string         `json:"parse_engine,omitempty"`
+	ParseFormat       string         `json:"parse_format,omitempty"`
+	ProcessStartTime  int64          `json:"process_start_time,omitempty"`
+	ProcessEndTime    int64          `json:"process_end_time,omitempty"`
+	HardFallbackSplit string         `json:"hard_fallback_split,omitempty"`
+	Metadata          map[string]any `json:"metadata,omitempty"`
 }
 
 // DocumentDetail includes the ordered chunks of a document.
@@ -206,9 +214,9 @@ type DocumentDetail struct {
 type Stats struct {
 	ProjectID          string `json:"project_id,omitempty"`
 	Documents          int    `json:"documents"`
-	Processed          int    `json:"processed"`
-	Failed             int    `json:"failed"`
 	Chunks             int    `json:"chunks"`
+	Entities           int    `json:"entities"`
+	Relations          int    `json:"relations"`
 	Tokens             int    `json:"tokens"`
 	Storage            string `json:"storage"`
 	EmbeddingProvider  string `json:"embedding_provider"`
@@ -221,6 +229,9 @@ type Stats struct {
 // Info is the public runtime configuration (no secrets).
 type Info struct {
 	StorageBackend          string   `json:"storage_backend"`
+	GraphEnabled            bool     `json:"graph_enabled"`
+	GraphBackend            string   `json:"graph_backend"`
+	GraphExtraction         string   `json:"graph_extraction"`
 	EmbeddingProvider       string   `json:"embedding_provider"`
 	EmbeddingModel          string   `json:"embedding_model"`
 	EmbeddingDimension      int      `json:"embedding_dimension"`
@@ -308,6 +319,38 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		return nil, fmt.Errorf("rag: unsupported storage backend %q (use memory or postgres)", cfg.Storage.Backend)
 	}
 
+	if cfg.Graph.Enabled {
+		switch cfg.Graph.Backend {
+		case "memory", "":
+			e.graph = chunking.NewMemoryGraphStore()
+		case "neo4j":
+			uri := firstNonEmpty(os.Getenv(cfg.Graph.URIEnv), cfg.Graph.URI)
+			username := firstNonEmpty(os.Getenv(cfg.Graph.UsernameEnv), cfg.Graph.Username)
+			password := firstNonEmpty(os.Getenv(cfg.Graph.PasswordEnv), cfg.Graph.Password)
+			if strings.TrimSpace(password) == "" {
+				e.Close()
+				return nil, fmt.Errorf("rag: neo4j graph backend requires %s or graph.password", cfg.Graph.PasswordEnv)
+			}
+			graphStore, err := neo4jgraph.New(ctx, neo4jgraph.Config{
+				URI:      uri,
+				Username: username,
+				Password: password,
+				Database: cfg.Graph.Database,
+			})
+			if err != nil {
+				e.Close()
+				return nil, fmt.Errorf("rag: neo4j graph: %w", err)
+			}
+			e.graph = graphStore
+			e.closers = append(e.closers, func() {
+				_ = graphStore.Close(context.Background())
+			})
+		default:
+			e.Close()
+			return nil, fmt.Errorf("rag: unsupported graph backend %q (use memory or neo4j)", cfg.Graph.Backend)
+		}
+	}
+
 	if err := EnsureDefaultProject(ctx, e.kv); err != nil {
 		e.Close()
 		return nil, err
@@ -331,6 +374,9 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		return nil, err
 	}
 
+	e.chat = llm.New(cfg.toLLMConfig())
+	e.graphExtractor = newGraphExtractor(e.chat, cfg.Graph.Extraction, cfg.Graph.MaxChunksPerDoc, cfg.Graph.ExtractionWorkers)
+
 	chunker := &chunking.Chunker{
 		Tokenizer:              e.tokenizer,
 		Embedder:               e.embedder,
@@ -343,6 +389,8 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		Embedder:               e.embedder,
 		Tokenizer:              e.tokenizer,
 		Chunker:                chunker,
+		Graph:                  e.graph,
+		GraphExtractor:         e.graphExtractor,
 		EmbeddingTokenLimit:    cfg.Chunking.EmbeddingTokenLimit,
 		EmbeddingBatchSize:     cfg.Chunking.EmbeddingBatchSize,
 		MaxExtractInputTokens:  cfg.Chunking.MaxExtractInputTokens,
@@ -360,8 +408,10 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		VectorWeight:  cfg.Retrieval.VectorWeight,
 		KeywordWeight: cfg.Retrieval.KeywordWeight,
 		TokenBudget:   cfg.Retrieval.TokenBudget,
-	})
-	e.chat = llm.New(cfg.toLLMConfig())
+		GraphMaxHops:  cfg.Graph.MaxHops,
+		GraphWeight:   cfg.Graph.Weight,
+		GraphTopK:     cfg.Graph.EntityTopK,
+	}, e.graph)
 
 	if parserCfg.Converter.Enabled {
 		conv, err := convert.New(parserCfg.Converter.Path, time.Duration(parserCfg.Converter.TimeoutSeconds)*time.Second)
@@ -423,8 +473,15 @@ func (e *Engine) Info() Info {
 	if llmErr != nil {
 		llmErrMsg = llmErr.Error()
 	}
+	graphBackend := ""
+	if e.cfg.Graph.Enabled {
+		graphBackend = e.cfg.Graph.Backend
+	}
 	return Info{
 		StorageBackend:          e.cfg.Storage.Backend,
+		GraphEnabled:            e.cfg.Graph.Enabled,
+		GraphBackend:            graphBackend,
+		GraphExtraction:         e.cfg.Graph.Extraction,
 		EmbeddingProvider:       e.cfg.Embedding.Provider,
 		EmbeddingModel:          e.embedder.ModelID(),
 		EmbeddingDimension:      e.embedder.Dimension(),
@@ -445,7 +502,7 @@ func (e *Engine) Info() Info {
 		OutputDir:               e.outputDir,
 		OriginalsDir:            e.originalDir,
 		SupportedStrategies:     []string{"F", "R", "V", "P", "C"},
-		SupportedModes:          []string{"hybrid", "keyword", "vector"},
+		SupportedModes:          []string{"hybrid", "keyword", "vector", "graph"},
 		SupportedProcessOptions: []string{"i", "t", "e", "!"},
 	}
 }
@@ -559,6 +616,7 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	slog.Info("text ingest start", "project_id", projectID, "name", name, "chars", len(content), "process_options", proc, "doc_id", docID)
 	res, err := rt.pipeline.ProcessDocument(ctx, chunking.DocumentInput{
 		DocID:          docID,
+		ProjectID:      projectID,
 		FilePath:       name,
 		ParseFormat:    chunking.ParseFormatRaw,
 		Content:        content,
@@ -871,11 +929,37 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 			batch.Errors = append(batch.Errors, IngestIssue{File: label, Message: msg, Phase: IngestPhaseChunk})
 			continue
 		}
-		slog.Debug("chunk entry start", "file", label, "doc_id", docID, "blocks_path", blocksPath, "parser", parser)
+		emitPaused := func() {
+			emit(IngestEntry{File: label, Status: IngestEntryParsed, Parser: parser, DocID: docID, Message: "paused; ready to chunk", Paused: true})
+			batch.Paused = append(batch.Paused, IngestIssue{File: label, Message: "paused", Phase: IngestPhaseChunk})
+		}
+		if opts.ShouldPause != nil && opts.ShouldPause(label) {
+			slog.Info("chunk entry paused", "file", label, "doc_id", docID, "parser", parser)
+			emitPaused()
+			continue
+		}
+		slog.Info("chunk entry start", "file", label, "doc_id", docID, "parser", parser)
 		emit(IngestEntry{File: label, Status: IngestEntryProcessing, Parser: parser, DocID: docID})
 		docStart := time.Now()
-		res, perr := processDocumentSafely(ctx, rt.pipeline, chunking.DocumentInput{
+		docCtx := ctx
+		var cancel context.CancelFunc
+		if opts.OnDocStart != nil || opts.ShouldPause != nil {
+			docCtx, cancel = context.WithCancel(ctx)
+			if opts.OnDocStart != nil {
+				opts.OnDocStart(label, cancel)
+			}
+		}
+		if opts.ShouldPause != nil && opts.ShouldPause(label) {
+			if cancel != nil {
+				cancel()
+			}
+			slog.Info("chunk entry paused", "file", label, "doc_id", docID, "parser", parser)
+			emitPaused()
+			continue
+		}
+		res, perr := processDocumentSafely(docCtx, rt.pipeline, chunking.DocumentInput{
 			DocID:          docID,
+			ProjectID:      projectID,
 			FilePath:       label,
 			SourcePath:     label,
 			ParseFormat:    chunking.ParseFormatLightRAG,
@@ -884,7 +968,15 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 			ProcessOptions: proc,
 			ChunkOptions:   chunkOpts,
 		}, label)
+		if cancel != nil {
+			cancel()
+		}
 		if perr != nil {
+			if opts.ShouldPause != nil && opts.ShouldPause(label) && errors.Is(perr, context.Canceled) {
+				slog.Info("chunk entry paused", "file", label, "doc_id", docID, "parser", parser)
+				emitPaused()
+				continue
+			}
 			errMsg := strings.ReplaceAll(perr.Error(), blocksPath, label)
 			slog.Warn("chunk entry failed", "file", label, "doc_id", docID, "parser", parser, "error", errMsg)
 			emit(IngestEntry{File: label, Status: IngestEntryFailed, Parser: parser, DocID: docID, Error: errMsg, FailedPhase: IngestPhaseChunk})
@@ -896,11 +988,14 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 		emit(IngestEntry{File: label, Status: IngestEntryPassed, Parser: parser, DocID: docID, Chunks: item.Chunks, Tokens: item.Tokens})
 		batch.Results = append(batch.Results, *item)
 	}
-	if len(batch.Results) > 0 {
-		rt.retriever.Invalidate()
+	if len(batch.Results) > 0 || len(batch.Paused) > 0 {
+		if len(batch.Results) > 0 {
+			rt.retriever.Invalidate()
+		}
 		slog.Info("chunk complete",
 			"documents", len(batch.Results),
 			"errors", len(batch.Errors),
+			"paused", len(batch.Paused),
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
 		return batch, nil
@@ -1002,7 +1097,6 @@ func ingestResultFrom(docID, filePath, projectID string, res *chunking.ProcessRe
 		ProjectID:     projectID,
 		DocID:         docID,
 		FilePath:      filePath,
-		Status:        res.Status.Status,
 		Chunks:        len(res.Chunks),
 		Tokens:        tokens,
 		ChunkMethod:   res.ChunkMethod,
@@ -1026,6 +1120,7 @@ func (e *Engine) Retrieve(ctx context.Context, query string, opts retrieval.Opti
 	if err != nil {
 		return nil, err
 	}
+	opts.ProjectID = projectID
 	return rt.retriever.Search(ctx, query, opts)
 }
 
@@ -1040,6 +1135,7 @@ func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Option
 	if err != nil {
 		return nil, nil, err
 	}
+	opts.ProjectID = projectID
 	res, err := rt.retriever.Search(ctx, query, opts)
 	if err != nil {
 		return nil, nil, err
@@ -1097,7 +1193,6 @@ func summarize(key string, rec chunking.DocStatusRecord, projectID string) Docum
 		ProjectID:      projectID,
 		DocID:          id,
 		FilePath:       rec.FilePath,
-		Status:         rec.Status,
 		ChunksCount:    rec.ChunksCount,
 		ContentLength:  rec.ContentLength,
 		ContentSummary: rec.ContentSummary,
@@ -1259,6 +1354,11 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string, projectID ...
 		if err := rt.vector.Delete(ctx, chunking.NSChunksVDB, keys); err != nil {
 			return err
 		}
+		if e.graph != nil {
+			if err := e.graph.DeleteSources(ctx, id, keys); err != nil {
+				return err
+			}
+		}
 	}
 	if err := rt.kv.Delete(ctx, chunking.NSFullDocs, []string{docID}); err != nil {
 		return err
@@ -1283,27 +1383,19 @@ func (e *Engine) Stats(ctx context.Context, projectID ...string) (*Stats, error)
 	if err != nil {
 		return nil, err
 	}
-	docs, err := e.Documents(ctx, id)
+	docRecords, err := rt.kv.List(ctx, chunking.NSDocStatus, "")
 	if err != nil {
 		return nil, err
 	}
 	st := &Stats{
 		ProjectID:          id,
-		Documents:          len(docs),
+		Documents:          len(docRecords),
 		Storage:            e.cfg.Storage.Backend,
 		EmbeddingProvider:  e.cfg.Embedding.Provider,
 		EmbeddingModel:     e.embedder.ModelID(),
 		EmbeddingDimension: e.embedder.Dimension(),
 		LLMModel:           e.chat.Model(),
 		LLMAvailable:       e.chat.Available() == nil,
-	}
-	for _, d := range docs {
-		switch d.Status {
-		case chunking.StatusProcessed:
-			st.Processed++
-		case chunking.StatusFailed:
-			st.Failed++
-		}
 	}
 	all, err := rt.kv.List(ctx, chunking.NSTextChunks, "")
 	if err != nil {
@@ -1316,7 +1408,45 @@ func (e *Engine) Stats(ctx context.Context, projectID ...string) (*Stats, error)
 			st.Tokens += ch.Tokens
 		}
 	}
+	if e.graph != nil {
+		if entities, gerr := e.graph.ListEntities(ctx, id); gerr == nil {
+			st.Entities = len(entities)
+		}
+		if relations, gerr := e.graph.ListRelations(ctx, id); gerr == nil {
+			st.Relations = len(relations)
+		}
+	}
 	return st, nil
+}
+
+// GraphView is the graph explorer payload for a project.
+type GraphView struct {
+	ProjectID string              `json:"project_id"`
+	Entities  []chunking.Entity   `json:"entities"`
+	Relations []chunking.Relation `json:"relations"`
+}
+
+// Graph returns the project's stored graph entities and relations.
+func (e *Engine) Graph(ctx context.Context, projectID ...string) (*GraphView, error) {
+	id, err := e.requireProject(ctx, optionalProjectID(projectID))
+	if err != nil {
+		return nil, err
+	}
+	view := &GraphView{ProjectID: id, Entities: []chunking.Entity{}, Relations: []chunking.Relation{}}
+	if e.graph == nil {
+		return view, nil
+	}
+	entities, err := e.graph.ListEntities(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	relations, err := e.graph.ListRelations(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view.Entities = entities
+	view.Relations = relations
+	return view, nil
 }
 
 func documentID(content string) string {

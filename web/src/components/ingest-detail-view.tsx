@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { IconAlert, IconArrowLeft, IconFile, IconLayers, IconRefresh, IconTrash, IconUpload } from "@/components/icons";
+import { IconAlert, IconArrowLeft, IconFile, IconLayers, IconPause, IconPlay, IconRefresh, IconTrash, IconUpload } from "@/components/icons";
 import { IngestCanvas, ReplaceEntryDialog } from "@/components/ingest-canvas";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
@@ -44,6 +44,7 @@ function parseState(entry: IngestEntry): string {
 }
 
 function chunkState(entry: IngestEntry): string {
+  if (entry.paused) return "Paused";
   if (entry.status === "passed") return `Chunked · ${formatNumber(entry.chunks)} chunks`;
   if (entry.status === "parsed") return "Not chunked";
   if (entry.status === "failed" && entry.failed_phase === "chunk") return "Failed";
@@ -69,6 +70,7 @@ export function IngestDetailView() {
   const [chunking, setChunking] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [deletingEntry, setDeletingEntry] = useState<string | null>(null);
+  const [pausingEntry, setPausingEntry] = useState<string | null>(null);
   const [deletingBatch, setDeletingBatch] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<
     { kind: "entry"; entry: IngestEntry } | { kind: "batch" } | null
@@ -164,6 +166,24 @@ export function IngestDetailView() {
     setPendingDelete({ kind: "entry", entry });
   }
 
+  async function toggleEntryPause(entry: IngestEntry) {
+    if (!detail || !entry.id) return;
+    setPausingEntry(entry.id);
+    setError(null);
+    try {
+      if (entry.paused) {
+        await api.resumeIngestEntry(detail.id, entry.id);
+      } else {
+        await api.pauseIngestEntry(detail.id, entry.id);
+      }
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update pause state");
+    } finally {
+      setPausingEntry(null);
+    }
+  }
+
   async function performDeleteEntry(entry: IngestEntry) {
     if (!detail || !entry.id) return;
     setDeletingEntry(entry.id);
@@ -231,7 +251,8 @@ export function IngestDetailView() {
     detail.parse_failed_entries ?? failed.filter((e) => e.failed_phase !== "chunk").length;
   const chunkFailedCount =
     detail.chunk_failed_entries ?? failed.filter((e) => e.failed_phase === "chunk").length;
-  const parsedEntries = entries.filter((e) => e.status === "parsed");
+  const pausedCount = detail.paused_entries ?? entries.filter((e) => e.paused).length;
+  const parsedEntries = entries.filter((e) => e.status === "parsed" && !e.paused);
   const canChunk =
     parsedEntries.length > 0 && (detail.status === "parsed" || detail.status === "parsed_with_errors");
   const showCanvas =
@@ -251,7 +272,7 @@ export function IngestDetailView() {
       <PageHeader
         eyebrow={`Ingest · ${detail.kind}`}
         title={detail.name}
-        description={`${formatNumber(detail.total_entries ?? entries.length)} entries · ${formatNumber(detail.parsed_entries)} parsed · ${formatNumber(detail.chunked_entries)} indexed · ${formatNumber(parseFailedCount)} ingest failed · ${formatNumber(chunkFailedCount)} chunk failed · ${statusLabel(detail.status)}`}
+        description={`${formatNumber(detail.total_entries ?? entries.length)} entries · ${formatNumber(detail.parsed_entries)} parsed · ${formatNumber(detail.chunked_entries)} indexed${pausedCount > 0 ? ` · ${formatNumber(pausedCount)} paused` : ""} · ${formatNumber(parseFailedCount)} ingest failed · ${formatNumber(chunkFailedCount)} chunk failed · ${statusLabel(detail.status)}`}
         actions={
           <>
             <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={loading}>
@@ -266,6 +287,7 @@ export function IngestDetailView() {
                   <IconLayers className="h-4 w-4" />
                 )}
                 Chunk {formatNumber(parsedEntries.length)} parsed
+                {pausedCount > 0 ? ` (${formatNumber(pausedCount)} paused)` : ""}
                 {parseFailedCount > 0 ? ` (${formatNumber(parseFailedCount)} ingest-failed skipped)` : ""}
               </button>
             ) : null}
@@ -340,6 +362,7 @@ export function IngestDetailView() {
               batchName={detail.name}
               entries={entries}
               onDeleteEntry={deleteEntry}
+              onPauseEntry={toggleEntryPause}
               onRefresh={async (next) => {
                 if (next) setDetail(next);
                 else await load();
@@ -401,11 +424,13 @@ export function IngestDetailView() {
                   <td className="px-3 py-3.5">
                     <span
                       className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                        chunkState(entry) === "Failed"
-                          ? "border-red-400/30 bg-red-400/10 text-red-300"
-                          : entry.status === "passed"
-                            ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
-                            : "border-white/10 bg-white/5 text-zinc-300"
+                        chunkState(entry) === "Paused"
+                          ? "border-violet-400/30 bg-violet-400/10 text-violet-200"
+                          : chunkState(entry) === "Failed"
+                            ? "border-red-400/30 bg-red-400/10 text-red-300"
+                            : entry.status === "passed"
+                              ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+                              : "border-white/10 bg-white/5 text-zinc-300"
                       }`}
                     >
                       {chunkState(entry)}
@@ -422,6 +447,25 @@ export function IngestDetailView() {
                         >
                           <IconFile className="h-3.5 w-3.5" />
                           {downloading === entry.id ? "Downloading…" : "Download"}
+                        </button>
+                      ) : null}
+                      {entry.id &&
+                      (entry.status === "parsed" || entry.status === "pending" || entry.status === "processing") ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary px-3 py-1.5 text-xs"
+                          onClick={() => void toggleEntryPause(entry)}
+                          disabled={pausingEntry === entry.id}
+                          title={entry.paused ? "Resume this file" : "Pause this file"}
+                        >
+                          {pausingEntry === entry.id ? (
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-500/30 border-t-zinc-300" />
+                          ) : entry.paused ? (
+                            <IconPlay className="h-3.5 w-3.5" />
+                          ) : (
+                            <IconPause className="h-3.5 w-3.5" />
+                          )}
+                          {entry.paused ? "Resume" : "Pause"}
                         </button>
                       ) : null}
                       {entry.id && entry.status !== "pending" && entry.status !== "processing" ? (

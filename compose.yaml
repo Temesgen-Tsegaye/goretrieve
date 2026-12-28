@@ -27,6 +27,28 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Neo4j graph database for GraphRAG entities/relations.
+  # Start with: docker compose --profile neo4j up -d neo4j
+  neo4j:
+    image: neo4j:5-community
+    container_name: goretrieve-neo4j
+    profiles: ["neo4j"]
+    environment:
+      NEO4J_AUTH: neo4j/goretrieve-dev-password
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1g
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   docling:
     image: quay.io/docling-project/docling-serve-cpu:latest
     container_name: goretrieve-docling
@@ -47,3 +69,4 @@ services:
 volumes:
   docling-cache:
   postgres-data:
+  neo4j-data:

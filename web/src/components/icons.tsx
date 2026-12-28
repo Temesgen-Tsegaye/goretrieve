@@ -230,6 +230,34 @@ export function IconShield(props: IconProps) {
   );
 }
 
+export function IconPause(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="6" y="4.5" width="4" height="15" rx="1" />
+      <rect x="14" y="4.5" width="4" height="15" rx="1" />
+    </Svg>
+  );
+}
+
+export function IconPlay(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m8 5 11 7-11 7z" />
+    </Svg>
+  );
+}
+
+export function IconGitBranch(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="9" r="2" />
+      <path d="M6 7v10M18 11c0 4-6 3-10 5" />
+    </Svg>
+  );
+}
+
 export function IconMaximize(props: IconProps) {
   return (
     <Svg {...props}>

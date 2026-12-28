@@ -23,6 +23,7 @@ const (
 	ModeKeyword = "keyword"
 	ModeVector  = "vector"
 	ModeHybrid  = "hybrid"
+	ModeGraph   = "graph"
 )
 
 // Config tunes retrieval behaviour.
@@ -33,6 +34,9 @@ type Config struct {
 	VectorWeight  float64 `yaml:"vector_weight" json:"vector_weight"`
 	KeywordWeight float64 `yaml:"keyword_weight" json:"keyword_weight"`
 	TokenBudget   int     `yaml:"token_budget" json:"token_budget"`
+	GraphWeight   float64 `yaml:"graph_weight" json:"graph_weight"`
+	GraphMaxHops  int     `yaml:"graph_max_hops" json:"graph_max_hops"`
+	GraphTopK     int     `yaml:"graph_top_k" json:"graph_top_k"`
 }
 
 // DefaultConfig returns sensible retrieval defaults.
@@ -44,6 +48,9 @@ func DefaultConfig() Config {
 		VectorWeight:  0.6,
 		KeywordWeight: 0.4,
 		TokenBudget:   4000,
+		GraphWeight:   0.3,
+		GraphMaxHops:  1,
+		GraphTopK:     8,
 	}
 }
 
@@ -55,7 +62,7 @@ func (c Config) Normalize() Config {
 	}
 	c.DefaultMode = strings.ToLower(strings.TrimSpace(c.DefaultMode))
 	switch c.DefaultMode {
-	case ModeKeyword, ModeVector, ModeHybrid, "naive":
+	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph, "naive":
 	default:
 		c.DefaultMode = d.DefaultMode
 	}
@@ -80,6 +87,15 @@ func (c Config) Normalize() Config {
 	if c.TokenBudget <= 0 {
 		c.TokenBudget = d.TokenBudget
 	}
+	if c.GraphWeight < 0 {
+		c.GraphWeight = d.GraphWeight
+	}
+	if c.GraphMaxHops <= 0 {
+		c.GraphMaxHops = d.GraphMaxHops
+	}
+	if c.GraphTopK <= 0 {
+		c.GraphTopK = d.GraphTopK
+	}
 	return c
 }
 
@@ -93,18 +109,20 @@ type Options struct {
 
 // Hit is one retrieved chunk with its component scores.
 type Hit struct {
-	ChunkID      string               `json:"chunk_id"`
-	DocID        string               `json:"doc_id"`
-	FilePath     string               `json:"file_path"`
-	Content      string               `json:"content"`
-	Snippet      string               `json:"snippet"`
-	Score        float64              `json:"score"`
-	VectorScore  float64              `json:"vector_score"`
-	KeywordScore float64              `json:"keyword_score"`
-	Tokens       int                  `json:"tokens"`
-	Order        int                  `json:"order"`
-	Heading      *chunking.HeadingRef `json:"heading,omitempty"`
-	Sidecar      *chunking.SidecarRef `json:"sidecar,omitempty"`
+	ChunkID         string               `json:"chunk_id"`
+	DocID           string               `json:"doc_id"`
+	FilePath        string               `json:"file_path"`
+	Content         string               `json:"content"`
+	Snippet         string               `json:"snippet"`
+	Score           float64              `json:"score"`
+	VectorScore     float64              `json:"vector_score"`
+	KeywordScore    float64              `json:"keyword_score"`
+	GraphScore      float64              `json:"graph_score,omitempty"`
+	MatchedEntities []string             `json:"matched_entities,omitempty"`
+	Tokens          int                  `json:"tokens"`
+	Order           int                  `json:"order"`
+	Heading         *chunking.HeadingRef `json:"heading,omitempty"`
+	Sidecar         *chunking.SidecarRef `json:"sidecar,omitempty"`
 }
 
 // Result is the response of a retrieval query.
@@ -122,6 +140,7 @@ type Result struct {
 type Retriever struct {
 	kv        chunking.KVStore
 	vector    chunking.VectorStore
+	graph     chunking.GraphStore
 	embedder  chunking.Embedder
 	tokenizer chunking.Tokenizer
 	cfg       Config
@@ -131,18 +150,23 @@ type Retriever struct {
 }
 
 // New returns a retriever. Embedder may be nil; vector/hybrid modes then fail
-// with a clear error.
-func New(kv chunking.KVStore, vector chunking.VectorStore, embedder chunking.Embedder, tokenizer chunking.Tokenizer, cfg Config) *Retriever {
+// with a clear error. When graph is provided, graph mode and hybrid graph
+// expansion are enabled.
+func New(kv chunking.KVStore, vector chunking.VectorStore, embedder chunking.Embedder, tokenizer chunking.Tokenizer, cfg Config, graph ...chunking.GraphStore) *Retriever {
 	if tokenizer == nil {
 		tokenizer = chunking.RuneTokenizer{}
 	}
-	return &Retriever{
+	r := &Retriever{
 		kv:        kv,
 		vector:    vector,
 		embedder:  embedder,
 		tokenizer: tokenizer,
 		cfg:       cfg.Normalize(),
 	}
+	if len(graph) > 0 {
+		r.graph = graph[0]
+	}
+	return r
 }
 
 // Config returns the normalized configuration.
@@ -179,9 +203,9 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 		mode = ModeKeyword
 	}
 	switch mode {
-	case ModeKeyword, ModeVector, ModeHybrid:
+	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph:
 	default:
-		return nil, fmt.Errorf("retrieval: unsupported mode %q (use keyword, vector or hybrid)", opts.Mode)
+		return nil, fmt.Errorf("retrieval: unsupported mode %q (use keyword, vector, hybrid or graph)", opts.Mode)
 	}
 	topK := opts.TopK
 	if topK <= 0 {
@@ -192,6 +216,10 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 	}
 	docID := strings.TrimSpace(opts.DocID)
 
+	projectID := strings.TrimSpace(opts.ProjectID)
+	if projectID == "" {
+		projectID = "default"
+	}
 	var (
 		hits []Hit
 		err  error
@@ -202,7 +230,9 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 	case ModeVector:
 		hits, err = r.vectorSearch(ctx, query, topK, docID)
 	case ModeHybrid:
-		hits, err = r.hybridSearch(ctx, query, topK, docID)
+		hits, err = r.hybridSearch(ctx, query, topK, docID, projectID)
+	case ModeGraph:
+		hits, err = r.graphSearch(ctx, query, topK, docID, projectID)
 	}
 	if err != nil {
 		return nil, err
@@ -312,7 +342,7 @@ func (r *Retriever) vectorSearch(ctx context.Context, query string, topK int, do
 	return out, nil
 }
 
-func (r *Retriever) hybridSearch(ctx context.Context, query string, topK int, docID string) ([]Hit, error) {
+func (r *Retriever) hybridSearch(ctx context.Context, query string, topK int, docID, projectID string) ([]Hit, error) {
 	idx, err := r.index(ctx)
 	if err != nil {
 		return nil, err
@@ -369,9 +399,198 @@ func (r *Retriever) hybridSearch(ctx context.Context, query string, topK int, do
 		h.Score = r.cfg.VectorWeight*h.VectorScore + r.cfg.KeywordWeight*h.KeywordScore
 		out = append(out, *h)
 	}
+	if r.graph != nil && r.cfg.GraphWeight > 0 {
+		graphHits, gerr := r.graphSearch(ctx, query, topK, docID, projectID)
+		if gerr == nil && len(graphHits) > 0 {
+			byChunk := make(map[string]int, len(out))
+			for i := range out {
+				byChunk[out[i].ChunkID] = i
+			}
+			for _, gh := range graphHits {
+				if idx, ok := byChunk[gh.ChunkID]; ok {
+					out[idx].GraphScore = gh.GraphScore
+					out[idx].MatchedEntities = gh.MatchedEntities
+					out[idx].Score += r.cfg.GraphWeight * gh.GraphScore
+					continue
+				}
+				gh.Score = r.cfg.GraphWeight * gh.GraphScore
+				byChunk[gh.ChunkID] = len(out)
+				out = append(out, gh)
+			}
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Score != out[j].Score {
 			return out[i].Score > out[j].Score
+		}
+		if out[i].DocID != out[j].DocID {
+			return out[i].DocID < out[j].DocID
+		}
+		return out[i].Order < out[j].Order
+	})
+	if len(out) > topK {
+		out = out[:topK]
+	}
+	return out, nil
+}
+
+// graphSearch finds query-related entities (via entity vectors and lexical
+// graph lookup), traverses the graph store and returns chunks supporting the
+// matched entities/relations.
+func (r *Retriever) graphSearch(ctx context.Context, query string, topK int, docID, projectID string) ([]Hit, error) {
+	if r.graph == nil {
+		return []Hit{}, nil
+	}
+	seedNames := make([]string, 0)
+	seen := map[string]bool{}
+	addSeed := func(name string) {
+		name = strings.TrimSpace(name)
+		key := chunking.NormalizeGraphName(name)
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		seedNames = append(seedNames, name)
+	}
+	if r.embedder != nil && r.vector != nil {
+		vecs, err := r.embedder.Embed(ctx, []string{query})
+		if err == nil && len(vecs) == 1 {
+			limit := r.cfg.GraphTopK * 2
+			if limit < r.cfg.GraphTopK {
+				limit = r.cfg.GraphTopK
+			}
+			if hits, qerr := r.vector.Query(ctx, chunking.NSEntitiesVDB, vecs[0], limit, nil); qerr == nil {
+				for _, h := range hits {
+					if name := metaString(h.Metadata, "name"); name != "" {
+						addSeed(name)
+					} else if strings.HasPrefix(h.ID, "entity:") {
+						addSeed(strings.TrimPrefix(h.ID, "entity:"))
+					}
+				}
+			}
+		}
+	}
+	entities, err := r.graph.ListEntities(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("retrieval: list graph entities: %w", err)
+	}
+	queryLower := strings.ToLower(query)
+	queryTokens := map[string]bool{}
+	for _, tok := range strings.FieldsFunc(queryLower, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	}) {
+		if len(tok) >= 3 {
+			queryTokens[tok] = true
+		}
+	}
+	for _, e := range entities {
+		if len(seedNames) >= r.cfg.GraphTopK*2 {
+			break
+		}
+		norm := chunking.NormalizeGraphName(e.Name)
+		if norm == "" {
+			continue
+		}
+		if strings.Contains(queryLower, norm) || queryTokens[norm] {
+			addSeed(e.Name)
+			continue
+		}
+		for tok := range queryTokens {
+			if strings.Contains(norm, tok) || strings.Contains(tok, norm) {
+				addSeed(e.Name)
+				break
+			}
+		}
+	}
+	if len(seedNames) == 0 {
+		return []Hit{}, nil
+	}
+	if len(seedNames) > r.cfg.GraphTopK*2 {
+		seedNames = seedNames[:r.cfg.GraphTopK*2]
+	}
+	neighborEntities, relations, err := r.graph.GetNeighbors(ctx, projectID, seedNames, r.cfg.GraphMaxHops)
+	if err != nil {
+		return nil, fmt.Errorf("retrieval: graph neighbors: %w", err)
+	}
+	seedSet := map[string]bool{}
+	for _, s := range seedNames {
+		seedSet[chunking.NormalizeGraphName(s)] = true
+	}
+	chunkScores := map[string]float64{}
+	chunkEntities := map[string]map[string]bool{}
+	addSources := func(sourceIDs []string, score float64, entityName string) {
+		for _, id := range sourceIDs {
+			if id == "" {
+				continue
+			}
+			chunkScores[id] += score
+			if entityName != "" {
+				if chunkEntities[id] == nil {
+					chunkEntities[id] = map[string]bool{}
+				}
+				chunkEntities[id][entityName] = true
+			}
+		}
+	}
+	for _, e := range neighborEntities {
+		score := 1.0
+		if seedSet[chunking.NormalizeGraphName(e.Name)] {
+			score = 2.0
+		}
+		addSources(e.SourceIDs, score, e.Name)
+	}
+	for _, rel := range relations {
+		weight := rel.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		addSources(rel.SourceIDs, weight, rel.Source)
+		addSources(rel.SourceIDs, weight, rel.Target)
+	}
+	if len(chunkScores) == 0 {
+		return []Hit{}, nil
+	}
+	ids := make([]string, 0, len(chunkScores))
+	for id := range chunkScores {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	chunks, err := r.loadChunks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	maxScore := 0.0
+	for _, score := range chunkScores {
+		if score > maxScore {
+			maxScore = score
+		}
+	}
+	out := make([]Hit, 0, len(ids))
+	for _, id := range ids {
+		ch, ok := chunks[id]
+		if !ok {
+			continue
+		}
+		if docID != "" && ch.FullDocID != docID {
+			continue
+		}
+		h := hitFromChunk(ch)
+		h.GraphScore = chunkScores[id]
+		if maxScore > 0 {
+			h.GraphScore = h.GraphScore / maxScore
+		}
+		h.Score = h.GraphScore
+		names := make([]string, 0, len(chunkEntities[id]))
+		for name := range chunkEntities[id] {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		h.MatchedEntities = names
+		out = append(out, h)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].GraphScore != out[j].GraphScore {
+			return out[i].GraphScore > out[j].GraphScore
 		}
 		if out[i].DocID != out[j].DocID {
 			return out[i].DocID < out[j].DocID

@@ -497,6 +497,11 @@ func (e *Engine) DeleteProject(ctx context.Context, id string) error {
 			return fmt.Errorf("rag: delete project %q vector %s: %w", id, ns, err)
 		}
 	}
+	if e.graph != nil {
+		if err := e.graph.DropProject(ctx, id); err != nil {
+			return fmt.Errorf("rag: delete project %q graph: %w", id, err)
+		}
+	}
 	if err := DeleteProjectRecord(ctx, e.kv, id); err != nil {
 		return err
 	}
@@ -571,6 +576,8 @@ func (e *Engine) runtimeFor(projectID string) (*projectRuntime, error) {
 		Embedder:               e.embedder,
 		Tokenizer:              e.tokenizer,
 		Chunker:                chunker,
+		Graph:                  e.graph,
+		GraphExtractor:         e.graphExtractor,
 		EmbeddingTokenLimit:    e.cfg.Chunking.EmbeddingTokenLimit,
 		EmbeddingBatchSize:     e.cfg.Chunking.EmbeddingBatchSize,
 		MaxExtractInputTokens:  e.cfg.Chunking.MaxExtractInputTokens,
@@ -590,7 +597,10 @@ func (e *Engine) runtimeFor(projectID string) (*projectRuntime, error) {
 			VectorWeight:  e.cfg.Retrieval.VectorWeight,
 			KeywordWeight: e.cfg.Retrieval.KeywordWeight,
 			TokenBudget:   e.cfg.Retrieval.TokenBudget,
-		}),
+			GraphMaxHops:  e.cfg.Graph.MaxHops,
+			GraphWeight:   e.cfg.Graph.Weight,
+			GraphTopK:     e.cfg.Graph.EntityTopK,
+		}, e.graph),
 	}
 	if e.runtimes == nil {
 		e.runtimes = map[string]*projectRuntime{}

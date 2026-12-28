@@ -54,6 +54,7 @@ type IngestBatch struct {
 	FailedEntries      int            `json:"failed_entries"`
 	ParseFailedEntries int            `json:"parse_failed_entries"`
 	ChunkFailedEntries int            `json:"chunk_failed_entries"`
+	PausedEntries      int            `json:"paused_entries"`
 	SkippedEntries     int            `json:"skipped_entries"`
 	CreatedAt          int64          `json:"created_at"`
 	UpdatedAt          int64          `json:"updated_at"`
@@ -376,8 +377,12 @@ func RecountIngestBatch(batch *IngestBatch, entries []IngestEntry) {
 	batch.FailedEntries = 0
 	batch.ParseFailedEntries = 0
 	batch.ChunkFailedEntries = 0
+	batch.PausedEntries = 0
 	batch.SkippedEntries = 0
 	for _, en := range entries {
+		if en.Paused {
+			batch.PausedEntries++
+		}
 		switch en.Status {
 		case IngestEntryParsed:
 			batch.ParsedEntries++

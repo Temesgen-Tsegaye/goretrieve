@@ -117,6 +117,7 @@ type Block struct {
 // the LightRAG logical fields needed after extraction.
 type FullDoc struct {
 	DocID                string         `json:"doc_id"`
+	ProjectID            string         `json:"project_id,omitempty"`
 	FilePath             string         `json:"file_path"`
 	CanonicalBasename    string         `json:"canonical_basename,omitempty"`
 	SourcePath           string         `json:"source_path,omitempty"`
@@ -133,6 +134,7 @@ type FullDoc struct {
 // (CLI/tests). Stored documents can be processed with ProcessStoredDocument.
 type DocumentInput struct {
 	DocID             string         `json:"doc_id"`
+	ProjectID         string         `json:"project_id,omitempty"`
 	FilePath          string         `json:"file_path"`
 	CanonicalBasename string         `json:"canonical_basename,omitempty"`
 	SourcePath        string         `json:"source_path,omitempty"`
@@ -170,7 +172,8 @@ type DocStatusRecord struct {
 	Metadata       map[string]any `json:"metadata,omitempty"`
 }
 
-// ProcessResult is returned after a document reaches PROCESSED.
+// ProcessResult is returned after a document reaches PROCESSED. The doc_status
+// record itself stays database-level and is not returned to callers.
 type ProcessResult struct {
 	DocID             string           `json:"doc_id"`
 	Chunks            map[string]Chunk `json:"chunks"`
@@ -178,7 +181,6 @@ type ProcessResult struct {
 	ChunkOpts         string           `json:"chunk_opts,omitempty"`
 	MMChunks          int              `json:"mm_chunks,omitempty"`
 	HardFallbackSplit string           `json:"hard_fallback_split,omitempty"`
-	Status            DocStatusRecord  `json:"status"`
 }
 
 // AnalyzeResult is the llm_analyze_result object written into sidecar items

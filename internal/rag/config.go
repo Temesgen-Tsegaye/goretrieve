@@ -18,6 +18,7 @@ import (
 type Config struct {
 	Server    ServerConfig    `yaml:"server" json:"server"`
 	Storage   StorageConfig   `yaml:"storage" json:"storage"`
+	Graph     GraphConfig     `yaml:"graph" json:"graph"`
 	Embedding EmbeddingConfig `yaml:"embedding" json:"embedding"`
 	Chunking  ChunkingConfig  `yaml:"chunking" json:"chunking"`
 	Retrieval RetrievalConfig `yaml:"retrieval" json:"retrieval"`
@@ -42,6 +43,26 @@ type StorageConfig struct {
 	PostgresDSN string `yaml:"postgres_dsn" json:"-"`
 	KVTable     string `yaml:"kv_table" json:"kv_table"`
 	VectorTable string `yaml:"vector_table" json:"vector_table"`
+}
+
+// GraphConfig selects and configures the GraphRAG graph database and entity/
+// relation extraction. Backend is "memory" (local/tests) or "neo4j".
+type GraphConfig struct {
+	Enabled           bool    `yaml:"enabled" json:"enabled"`
+	Backend           string  `yaml:"backend" json:"backend"`
+	URI               string  `yaml:"uri" json:"uri,omitempty"`
+	URIEnv            string  `yaml:"uri_env" json:"uri_env"`
+	Username          string  `yaml:"username" json:"username"`
+	UsernameEnv       string  `yaml:"username_env" json:"username_env"`
+	Password          string  `yaml:"password" json:"-"`
+	PasswordEnv       string  `yaml:"password_env" json:"password_env"`
+	Database          string  `yaml:"database" json:"database"`
+	Extraction        string  `yaml:"extraction" json:"extraction"` // auto|llm|heuristic|off
+	MaxHops           int     `yaml:"max_hops" json:"max_hops"`
+	Weight            float64 `yaml:"weight" json:"weight"`
+	EntityTopK        int     `yaml:"entity_top_k" json:"entity_top_k"`
+	MaxChunksPerDoc   int     `yaml:"max_chunks_per_doc" json:"max_chunks_per_doc"`
+	ExtractionWorkers int     `yaml:"extraction_workers" json:"extraction_workers"`
 }
 
 // EmbeddingConfig configures the embedding provider. provider is one of
@@ -114,6 +135,23 @@ func DefaultConfig() Config {
 			PostgresDSNEnv: "GORETRIEVE_POSTGRES_DSN",
 			KVTable:        "goretrieve_kv",
 			VectorTable:    "goretrieve_chunks_vdb",
+		},
+		Graph: GraphConfig{
+			Enabled:           true,
+			Backend:           "memory",
+			URI:               "bolt://localhost:7687",
+			URIEnv:            "NEO4J_URI",
+			Username:          "neo4j",
+			UsernameEnv:       "NEO4J_USERNAME",
+			Password:          "goretrieve-dev-password",
+			PasswordEnv:       "NEO4J_PASSWORD",
+			Database:          "neo4j",
+			Extraction:        "auto",
+			MaxHops:           1,
+			Weight:            0.3,
+			EntityTopK:        8,
+			MaxChunksPerDoc:   8,
+			ExtractionWorkers: 8,
 		},
 		Embedding: EmbeddingConfig{
 			Provider:       "local",
@@ -198,6 +236,52 @@ func (c *Config) Normalize() {
 		c.Storage.VectorTable = d.Storage.VectorTable
 	}
 
+	c.Graph.Backend = strings.ToLower(strings.TrimSpace(c.Graph.Backend))
+	if c.Graph.Backend == "" {
+		c.Graph.Backend = d.Graph.Backend
+	}
+	if strings.TrimSpace(c.Graph.URI) == "" {
+		c.Graph.URI = d.Graph.URI
+	}
+	if strings.TrimSpace(c.Graph.URIEnv) == "" {
+		c.Graph.URIEnv = d.Graph.URIEnv
+	}
+	if strings.TrimSpace(c.Graph.Username) == "" {
+		c.Graph.Username = d.Graph.Username
+	}
+	if strings.TrimSpace(c.Graph.UsernameEnv) == "" {
+		c.Graph.UsernameEnv = d.Graph.UsernameEnv
+	}
+	if strings.TrimSpace(c.Graph.PasswordEnv) == "" {
+		c.Graph.PasswordEnv = d.Graph.PasswordEnv
+	}
+	if strings.TrimSpace(c.Graph.Database) == "" {
+		c.Graph.Database = d.Graph.Database
+	}
+	c.Graph.Extraction = strings.ToLower(strings.TrimSpace(c.Graph.Extraction))
+	switch c.Graph.Extraction {
+	case "", "auto":
+		c.Graph.Extraction = d.Graph.Extraction
+	case "llm", "heuristic", "off", "none", "disabled":
+	default:
+		c.Graph.Extraction = d.Graph.Extraction
+	}
+	if c.Graph.MaxHops <= 0 {
+		c.Graph.MaxHops = d.Graph.MaxHops
+	}
+	if c.Graph.Weight < 0 {
+		c.Graph.Weight = d.Graph.Weight
+	}
+	if c.Graph.EntityTopK <= 0 {
+		c.Graph.EntityTopK = d.Graph.EntityTopK
+	}
+	if c.Graph.MaxChunksPerDoc <= 0 {
+		c.Graph.MaxChunksPerDoc = d.Graph.MaxChunksPerDoc
+	}
+	if c.Graph.ExtractionWorkers <= 0 {
+		c.Graph.ExtractionWorkers = d.Graph.ExtractionWorkers
+	}
+
 	c.Embedding.Provider = strings.ToLower(strings.TrimSpace(c.Embedding.Provider))
 	if c.Embedding.Provider == "" {
 		c.Embedding.Provider = d.Embedding.Provider
@@ -254,7 +338,7 @@ func (c *Config) Normalize() {
 		c.Retrieval.DefaultMode = "keyword"
 	}
 	switch c.Retrieval.DefaultMode {
-	case "keyword", "vector", "hybrid":
+	case "keyword", "vector", "hybrid", "graph":
 	default:
 		c.Retrieval.DefaultMode = d.Retrieval.DefaultMode
 	}
@@ -315,6 +399,9 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("GORETRIEVE_STORAGE"))); v != "" {
 		c.Storage.Backend = v
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("GORETRIEVE_GRAPH_BACKEND"))); v != "" {
+		c.Graph.Backend = v
 	}
 }
 

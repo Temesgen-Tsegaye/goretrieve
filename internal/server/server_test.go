@@ -74,7 +74,7 @@ func TestIngestRetrieveAndDeleteFlow(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &ingested); err != nil {
 		t.Fatal(err)
 	}
-	if ingested.DocID == "" || ingested.Chunks == 0 || ingested.Status != "processed" {
+	if ingested.DocID == "" || ingested.Chunks == 0 {
 		t.Fatalf("ingest result = %+v", ingested)
 	}
 

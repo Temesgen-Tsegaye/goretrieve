@@ -6,8 +6,9 @@ import {
   IconAlert,
   IconCheck,
   IconChevronRight,
-  IconFile,
   IconLayers,
+  IconPause,
+  IconPlay,
   IconRefresh,
   IconSearch,
   IconTrash,
@@ -35,8 +36,6 @@ import {
   formatTimestamp,
   shortDocID,
 } from "@/lib/format";
-
-type Tab = "text" | "file";
 
 const strategies = [
   { value: "F", label: "Fixed token", desc: "Fixed-size token windows with overlap. Simple and predictable." },
@@ -67,9 +66,7 @@ export function IngestView() {
   >(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>("file");
   const [name, setName] = useState("");
-  const [content, setContent] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [docID, setDocID] = useState("");
@@ -130,7 +127,7 @@ export function IngestView() {
   const procFlags = processString(images, tables, equations);
   const effectiveProcess = procFlags + effectiveStrategy;
 
-  const parsedEntries = uploadJob?.entries.filter((e) => e.status === "parsed") ?? [];
+  const parsedEntries = uploadJob?.entries.filter((e) => e.status === "parsed" && !e.paused) ?? [];
   const showFileChunking = uploadJob?.status === "parsed" && parsedEntries.length > 0;
 
   function refreshIngests() {
@@ -180,6 +177,21 @@ export function IngestView() {
     setPendingDelete({ kind: "entry", entry });
   }
 
+  async function toggleUploadEntryPause(entry: IngestEntry) {
+    if (!uploadJob?.job_id || !entry.id) return;
+    setError(null);
+    try {
+      if (entry.paused) {
+        await api.resumeIngestEntry(uploadJob.job_id, entry.id);
+      } else {
+        await api.pauseIngestEntry(uploadJob.job_id, entry.id);
+      }
+      await refreshCurrentUploadJob();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update pause state");
+    }
+  }
+
   async function performDeleteUploadEntry(entry: IngestEntry) {
     if (!uploadJob?.job_id || !entry.id) return;
     setDeletingEntry(entry.id);
@@ -201,7 +213,6 @@ export function IngestView() {
   }
 
   function resetSourceForm() {
-    setContent("");
     setFile(null);
     setName("");
     setDocID("");
@@ -228,12 +239,6 @@ export function IngestView() {
     setDrawerOpen(false);
   }
 
-  function switchTab(next: Tab) {
-    setTab(next);
-    setError(null);
-    setResult(null);
-  }
-
   function validateOptions(): { size?: number; overlap?: number; problem?: string } {
     let size: number | undefined;
     let overlap: number | undefined;
@@ -253,42 +258,6 @@ export function IngestView() {
       return { problem: "Overlap must be smaller than the chunk size." };
     }
     return { size, overlap };
-  }
-
-  async function submitText() {
-    if (!content.trim()) {
-      setError("Paste some text to ingest first.");
-      return;
-    }
-    const { size, overlap, problem } = validateOptions();
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    setResult(null);
-    runRef.current += 1;
-    try {
-      const res = await api.ingestText({
-        ...(name.trim() ? { name: name.trim() } : {}),
-        ...(docID.trim() ? { doc_id: docID.trim() } : {}),
-        content,
-        strategy: effectiveStrategy,
-        ...(procFlags ? { process_options: procFlags } : {}),
-        ...(size !== undefined ? { chunk_token_size: size } : {}),
-        ...(overlap !== undefined ? { chunk_overlap_token_size: overlap } : {}),
-      });
-      setResult({ results: [res] });
-      setContent("");
-      setName("");
-      setDocID("");
-      refreshIngests();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ingestion failed");
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   async function submitFile() {
@@ -528,7 +497,7 @@ export function IngestView() {
       <PageHeader
         eyebrow={`Project · ${activeProject?.name ?? activeProjectId}`}
         title="Ingest"
-        description="Upload a file or paste text. Every ingest is recorded and can be inspected from the ingest history table."
+        description="Upload a file. Every ingest is recorded and can be inspected from the ingest history table."
         actions={
           <>
             <button type="button" className="btn btn-secondary" onClick={refreshIngests} disabled={ingestsLoading}>
@@ -550,7 +519,7 @@ export function IngestView() {
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Ingest history</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Each upload / paste is an ingest record. Open one to inspect its nested file tree, storage paths and failed entries.
+              Each upload is an ingest record. Open one to inspect its nested file tree, storage paths and failed entries.
             </p>
           </div>
           <span className="text-[11px] text-zinc-500">{formatNumber(ingests.length)} ingests</span>
@@ -566,7 +535,7 @@ export function IngestView() {
             <EmptyState
               icon={<IconLayers className="h-5 w-5" />}
               title="No ingest history yet"
-              description="Upload a file, zip archive or paste text to create the first ingest record."
+              description="Upload a file or zip archive to create the first ingest record."
               action={
                 <button type="button" className="btn btn-primary" onClick={openDrawer}>
                   <IconUpload className="h-4 w-4" />
@@ -624,6 +593,12 @@ export function IngestView() {
                     <td className="px-3 py-3.5 text-xs text-zinc-300">
                       {formatNumber(ingest.total_entries)} total ·{" "}
                       <span className="text-emerald-300">{formatNumber(ingest.chunked_entries || ingest.parsed_entries)} done</span>
+                      {ingest.paused_entries ? (
+                        <>
+                          {" · "}
+                          <span className="text-violet-300">{formatNumber(ingest.paused_entries)} paused</span>
+                        </>
+                      ) : null}
                       {ingest.failed_entries ? (
                         <>
                           {" · "}
@@ -644,7 +619,7 @@ export function IngestView() {
                     <td className="px-5 py-3.5 sm:px-6">
                       <div className="flex items-center justify-end gap-1.5">
                         {(ingest.status === "parsed" || ingest.status === "parsed_with_errors") &&
-                        ingest.parsed_entries > ingest.chunked_entries ? (
+                        ingest.parsed_entries - ingest.chunked_entries - (ingest.paused_entries ?? 0) > 0 ? (
                           <button
                             type="button"
                             className="btn btn-primary px-3 py-1.5 text-xs"
@@ -656,7 +631,7 @@ export function IngestView() {
                             ) : (
                               <IconLayers className="h-3.5 w-3.5" />
                             )}
-                            Chunk {formatNumber(ingest.parsed_entries - ingest.chunked_entries)}
+                            Chunk {formatNumber(ingest.parsed_entries - ingest.chunked_entries - (ingest.paused_entries ?? 0))}
                           </button>
                         ) : null}
                         {ingest.kind === "zip" ? (
@@ -722,137 +697,10 @@ export function IngestView() {
               </button>
             </div>
 
-            <div className="border-b border-white/[0.06] px-5 pt-2 sm:px-6">
-              <div className="flex" role="tablist" aria-label="Ingestion source">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === "text"}
-                  onClick={() => switchTab("text")}
-                  disabled={submitting}
-                  className={`relative flex items-center gap-2 px-4 py-3 text-sm font-medium transition ${
-                    tab === "text" ? "text-emerald-300" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <IconFile className="h-4 w-4" />
-                  Paste text
-                  {tab === "text" ? <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-emerald-400" /> : null}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === "file"}
-                  onClick={() => switchTab("file")}
-                  disabled={submitting}
-                  className={`relative flex items-center gap-2 px-4 py-3 text-sm font-medium transition ${
-                    tab === "file" ? "text-emerald-300" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <IconUpload className="h-4 w-4" />
-                  Upload file
-                  {tab === "file" ? <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-emerald-400" /> : null}
-                </button>
-              </div>
-            </div>
-
             <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
               {error ? <ErrorBanner message={error} /> : null}
 
-              {tab === "text" ? (
-                <>
-                  {result ? <IngestSummary batch={result} onReset={() => setResult(null)} /> : null}
-                  <form
-                    className="space-y-6"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void submitText();
-                    }}
-                  >
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="label" htmlFor="ingest-name">
-                          Document name
-                        </label>
-                        <input
-                          id="ingest-name"
-                          className="field"
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                          placeholder="leave-policy.txt"
-                          autoComplete="off"
-                        />
-                      </div>
-                      <div>
-                        <label className="label" htmlFor="ingest-docid">
-                          Document ID <span className="font-normal normal-case tracking-normal text-zinc-500">(optional)</span>
-                        </label>
-                        <input
-                          id="ingest-docid"
-                          className="field font-mono text-xs"
-                          value={docID}
-                          onChange={(e) => setDocID(e.target.value)}
-                          placeholder="derived from content hash"
-                          autoComplete="off"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <label className="label mb-0" htmlFor="ingest-content">
-                          Content
-                        </label>
-                        <span className="text-[11px] text-zinc-500">
-                          {formatNumber(content.length)} chars ·{" "}
-                          {formatNumber(content.trim() ? content.trim().split(/\s+/).length : 0)} words
-                        </span>
-                      </div>
-                      <textarea
-                        id="ingest-content"
-                        className="field min-h-[220px] resize-y font-mono text-[13px] leading-relaxed"
-                        value={content}
-                        onChange={(e) => setContent(e.target.value)}
-                        placeholder={"Paste any text here…\n\nTip: use headings and blank lines to help recursive and paragraph chunking preserve structure."}
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <div className="border-t border-white/[0.06] pt-5">
-                      <div className="mb-4 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.05] px-3.5 py-2.5 text-xs text-emerald-100/90">
-                        Pasted text is raw content ready to chunk directly — no parser step is needed.
-                      </div>
-                      {chunkOptionsSection()}
-                    </div>
-
-                    <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-xs text-zinc-500">
-                        {config
-                          ? `${config.embedding_provider} embeddings · ${config.embedding_model} (${config.embedding_dimension}d)`
-                          : "Loading pipeline configuration…"}
-                      </p>
-                      <div className="flex gap-2">
-                        <button type="button" className="btn btn-secondary" onClick={resetSourceForm} disabled={submitting}>
-                          Clear
-                        </button>
-                        <button type="submit" className="btn btn-primary" disabled={submitting}>
-                          {submitting ? (
-                            <>
-                              <span className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-950/30 border-t-zinc-950" />
-                              Chunking…
-                            </>
-                          ) : (
-                            <>
-                              <IconLayers className="h-4 w-4" />
-                              Chunk &amp; index
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-                </>
-              ) : (
-                <>
-                  {!uploadJob && !result ? (
+              {!uploadJob && !result ? (
                     <form
                       className="space-y-6"
                       onSubmit={(e) => {
@@ -985,6 +833,7 @@ export function IngestView() {
                       job={uploadJob}
                       onRefresh={refreshCurrentUploadJob}
                       onDeleteEntry={deleteUploadEntry}
+                      onPauseEntry={toggleUploadEntryPause}
                     />
                   ) : null}
 
@@ -1033,8 +882,6 @@ export function IngestView() {
                       </button>
                     </div>
                   ) : null}
-                </>
-              )}
             </div>
           </aside>
         </div>
@@ -1083,16 +930,19 @@ function UploadJobPanel({
   job,
   onRefresh,
   onDeleteEntry,
+  onPauseEntry,
 }: {
   job: UploadJob;
   onRefresh: () => void | Promise<void>;
   onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>;
+  onPauseEntry?: (entry: IngestEntry) => void | Promise<void>;
 }) {
   const entries = job.entries ?? [];
   const counts = { parsed: 0, passed: 0, failed: 0, skipped: 0, processing: 0, pending: 0 };
   for (const entry of entries) {
     if (entry.status in counts) counts[entry.status as keyof typeof counts] += 1;
   }
+  const pausedCount = entries.filter((entry) => entry.paused).length;
   const running = job.status === "pending" || job.status === "running";
   const failed = job.status === "failed";
   const parsedReady = job.status === "parsed";
@@ -1145,6 +995,7 @@ function UploadJobPanel({
               {job.filename} · {formatNumber(done)} / {formatNumber(entries.length)} entries{" "}
               {parsedReady ? "parsed" : "finished"}: {formatNumber(counts.parsed)} parsed, {formatNumber(counts.passed)}{" "}
               indexed, {formatNumber(counts.failed)} failed, {formatNumber(counts.skipped)} skipped
+              {pausedCount > 0 ? `, ${formatNumber(pausedCount)} paused` : ""}
               {job.duration_ms !== undefined ? ` · ${formatDuration(job.duration_ms)}` : ""}
             </p>
           </div>
@@ -1173,8 +1024,28 @@ function UploadJobPanel({
             entries={entries}
             onRefresh={onRefresh}
             onDeleteEntry={onDeleteEntry}
+            onPauseEntry={onPauseEntry}
             compact
           />
+        </div>
+      ) : entries.length === 1 &&
+        onPauseEntry &&
+        (entries[0].status === "parsed" || entries[0].status === "pending" || entries[0].status === "processing") ? (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-zinc-100">{entries[0].name || entries[0].file}</p>
+            <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+              {entries[0].paused ? "Paused · ready to resume" : entries[0].status}
+            </p>
+          </div>
+          <button
+            type="button"
+            className={`btn px-3 py-1.5 text-xs ${entries[0].paused ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => void onPauseEntry(entries[0])}
+          >
+            {entries[0].paused ? <IconPlay className="h-3.5 w-3.5" /> : <IconPause className="h-3.5 w-3.5" />}
+            {entries[0].paused ? "Resume" : "Pause"}
+          </button>
         </div>
       ) : null}
 

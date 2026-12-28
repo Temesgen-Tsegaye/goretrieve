@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -117,10 +118,24 @@ func TestPostgresVectorAndPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Chunks) != 3 || res.Status.Status != chunking.StatusProcessed {
-		t.Fatalf("unexpected result: %+v", res.Status)
+	if len(res.Chunks) != 3 {
+		t.Fatalf("unexpected result: %+v", res)
 	}
-	hits, err := vec.Query(ctx, chunking.NSChunksVDB, mustEmbed(t, emb, res.Chunks[res.Status.ChunksList[0]].Content), 2, chunking.VectorFilter{"full_doc_id": "docpg"})
+	data, ok, err := kv.Get(ctx, chunking.NSDocStatus, "docpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("doc_status record missing")
+	}
+	var status chunking.DocStatusRecord
+	if err := json.Unmarshal(data, &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Status != chunking.StatusProcessed {
+		t.Fatalf("status = %s", status.Status)
+	}
+	hits, err := vec.Query(ctx, chunking.NSChunksVDB, mustEmbed(t, emb, res.Chunks[status.ChunksList[0]].Content), 2, chunking.VectorFilter{"full_doc_id": "docpg"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   IconCpu,
   IconDatabase,
+  IconGitBranch,
   IconHash,
   IconLayers,
   IconLibrary,
@@ -69,7 +70,7 @@ export function Dashboard() {
       <PageHeader
         eyebrow="Workspace"
         title="Overview"
-        description="Ingest documents, inspect their chunks, and retrieve grounded context with hybrid keyword and vector search."
+        description="Ingest documents into a GraphRAG index, inspect chunks and entities, and retrieve grounded context with hybrid keyword, vector and graph search."
         actions={
           <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={loading}>
             <IconRefresh className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -85,13 +86,17 @@ export function Dashboard() {
           icon={<IconLibrary className="h-4 w-4" />}
           label="Documents"
           value={loading && !stats ? null : formatNumber(stats?.documents)}
-          hint={stats ? `${formatNumber(stats.processed)} processed · ${formatNumber(stats.failed)} failed` : " "}
+          hint={stats ? `${stats.storage === "memory" ? "in-memory" : stats.storage} storage` : " "}
         />
         <StatCard
           icon={<IconLayers className="h-4 w-4" />}
           label="Indexed chunks"
           value={loading && !stats ? null : formatNumber(stats?.chunks)}
-          hint={stats ? chunkMethodLabel(config?.default_strategy ? mapStrategy(config.default_strategy) : undefined) : " "}
+          hint={
+            stats
+              ? `${chunkMethodLabel(config?.default_strategy ? mapStrategy(config.default_strategy) : undefined)} · ${formatNumber(stats.entities)} entities · ${formatNumber(stats.relations)} relations`
+              : " "
+          }
         />
         <StatCard
           icon={<IconHash className="h-4 w-4" />}
@@ -165,6 +170,11 @@ export function Dashboard() {
             </div>
             <dl className="space-y-0 px-5 py-2 text-sm">
               <ConfigRow label="Storage" value={config ? `${config.storage_backend}${config.storage_backend === "memory" ? " (in-memory)" : " + pgvector"}` : null} icon={<IconDatabase className="h-3.5 w-3.5" />} />
+              <ConfigRow
+                label="Graph"
+                value={config ? (config.graph_enabled ? `${config.graph_backend} · ${config.graph_extraction} extraction` : "disabled") : null}
+                icon={<IconGitBranch className="h-3.5 w-3.5" />}
+              />
               <ConfigRow
                 label="Embeddings"
                 value={config ? `${config.embedding_provider} · ${config.embedding_model} · ${config.embedding_dimension}d` : null}

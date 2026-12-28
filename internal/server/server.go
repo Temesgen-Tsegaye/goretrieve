@@ -47,6 +47,14 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			c.JSON(http.StatusOK, st)
 		})
+		api.GET("/graph", func(c *gin.Context) {
+			view, err := engine.Graph(c.Request.Context(), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, view)
+		})
 
 		api.GET("/parser/routing", func(c *gin.Context) {
 			rc, engines, err := engine.ParserRouting(c.Request.Context(), requestProjectID(c))
@@ -154,23 +162,53 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 					fail(c, http.StatusNotFound, errors.New("upload job not found"))
 					return
 				}
-				snap = snapshotFromDetail(detail)
+				snap = jobs.adopt(detail)
 			}
 			c.JSON(http.StatusOK, snap)
 		})
 		api.GET("/ingests", func(c *gin.Context) {
-			batches, err := engine.ListIngestBatches(c.Request.Context(), requestProjectID(c))
+			projectID := requestProjectID(c)
+			batches, err := engine.ListIngestBatches(c.Request.Context(), projectID)
 			if err != nil {
 				failLookup(c, err)
 				return
 			}
+			// Recover batches left in an active phase by a previous server
+			// process so the UI offers "Chunk" for remaining parsed entries.
+			recovered := false
+			for _, b := range batches {
+				if b.Status != rag.IngestStatusParsing && b.Status != rag.IngestStatusChunking {
+					continue
+				}
+				if _, ok := jobs.snapshot(b.ID); ok {
+					continue
+				}
+				detail, derr := engine.GetIngestBatch(c.Request.Context(), b.ID, projectID)
+				if derr != nil {
+					continue
+				}
+				jobs.adopt(detail)
+				recovered = true
+			}
+			if recovered {
+				if refreshed, rerr := engine.ListIngestBatches(c.Request.Context(), projectID); rerr == nil {
+					batches = refreshed
+				}
+			}
 			c.JSON(http.StatusOK, gin.H{"ingests": batches, "count": len(batches)})
 		})
 		api.GET("/ingests/:id", func(c *gin.Context) {
-			detail, err := engine.GetIngestBatch(c.Request.Context(), c.Param("id"), requestProjectID(c))
+			id := c.Param("id")
+			detail, err := engine.GetIngestBatch(c.Request.Context(), id, requestProjectID(c))
 			if err != nil {
 				failLookup(c, err)
 				return
+			}
+			if _, ok := jobs.snapshot(id); !ok && (detail.Status == rag.IngestStatusParsing || detail.Status == rag.IngestStatusChunking) {
+				jobs.adopt(detail)
+				if refreshed, gerr := engine.GetIngestBatch(c.Request.Context(), id, requestProjectID(c)); gerr == nil {
+					detail = refreshed
+				}
 			}
 			c.JSON(http.StatusOK, detail)
 		})
@@ -198,6 +236,12 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			}
 			jobs.refreshFromDetail(detail)
 			c.JSON(http.StatusOK, gin.H{"deleted": entryID, "batch_deleted": false, "detail": detail})
+		})
+		api.POST("/ingests/:id/entries/:entryId/pause", func(c *gin.Context) {
+			handleIngestEntryPause(c, jobs, engine, true)
+		})
+		api.POST("/ingests/:id/entries/:entryId/resume", func(c *gin.Context) {
+			handleIngestEntryPause(c, jobs, engine, false)
 		})
 		api.GET("/ingests/:id/entries/:entryId/download", func(c *gin.Context) {
 			data, filename, err := engine.ReadIngestEntryOriginal(c.Request.Context(), c.Param("id"), c.Param("entryId"), requestProjectID(c))
@@ -458,6 +502,26 @@ func (r uploadChunkRequest) toOptions() rag.IngestOptions {
 	}
 }
 
+func handleIngestEntryPause(c *gin.Context, jobs *uploadJobStore, engine *rag.Engine, paused bool) {
+	id := c.Param("id")
+	entryID := c.Param("entryId")
+	projectID := requestProjectID(c)
+	if _, ok := jobs.snapshot(id); !ok {
+		detail, err := engine.GetIngestBatch(c.Request.Context(), id, projectID)
+		if err != nil {
+			failLookup(c, err)
+			return
+		}
+		jobs.adopt(detail)
+	}
+	snap, status, err := jobs.setEntryPaused(id, entryID, paused)
+	if err != nil {
+		fail(c, status, err)
+		return
+	}
+	c.JSON(http.StatusOK, snap)
+}
+
 func handleUploadChunk(c *gin.Context, jobs *uploadJobStore, engine *rag.Engine) {
 	id := c.Param("id")
 	var req uploadChunkRequest
@@ -521,9 +585,9 @@ func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	switch mode {
-	case "", "keyword", "naive", "vector", "hybrid":
+	case "", "keyword", "naive", "vector", "hybrid", "graph":
 	default:
-		return req, retrieval.Options{}, errors.New("mode must be hybrid, keyword or vector")
+		return req, retrieval.Options{}, errors.New("mode must be hybrid, keyword, vector or graph")
 	}
 	projectID := strings.TrimSpace(req.ProjectID)
 	if projectID == "" {

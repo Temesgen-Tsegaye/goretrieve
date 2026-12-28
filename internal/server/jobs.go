@@ -64,6 +64,7 @@ type uploadJob struct {
 	chunkSize    int
 	chunkOverlap int
 	chunkOptions map[string]any
+	docCancels   map[string]context.CancelFunc
 	started      time.Time
 	finished     time.Time
 	createdAt    int64
@@ -370,6 +371,9 @@ func mergeEntry(cur, upd rag.IngestEntry) rag.IngestEntry {
 	if upd.FailedPhase != "" {
 		cur.FailedPhase = upd.FailedPhase
 	}
+	if upd.Paused {
+		cur.Paused = true
+	}
 	if upd.Metadata != nil {
 		cur.Metadata = upd.Metadata
 	}
@@ -383,10 +387,14 @@ func mergeEntry(cur, upd rag.IngestEntry) rag.IngestEntry {
 		cur.Error = ""
 		cur.Message = ""
 		cur.FailedPhase = ""
+		cur.Paused = false
 	}
 	if upd.Status == rag.IngestEntryParsed {
 		cur.Error = ""
 		cur.FailedPhase = ""
+	}
+	if upd.Status == rag.IngestEntryFailed || upd.Status == rag.IngestEntrySkipped {
+		cur.Paused = false
 	}
 	return cur
 }
@@ -529,7 +537,7 @@ func (s *uploadJobStore) beginChunk(id string, opts rag.IngestOptions) ([]rag.Pa
 	docs := make([]rag.ParsedDocument, 0, len(job.parsed))
 	pendingIndexes := make([]int, 0, len(job.parsed))
 	for i := range job.entries {
-		if job.entries[i].Status != rag.IngestEntryParsed {
+		if job.entries[i].Status != rag.IngestEntryParsed || job.entries[i].Paused {
 			continue
 		}
 		doc, ok := docsByFile[job.entries[i].File]
@@ -540,7 +548,7 @@ func (s *uploadJobStore) beginChunk(id string, opts rag.IngestOptions) ([]rag.Pa
 		docs = append(docs, doc)
 	}
 	if len(docs) == 0 {
-		return nil, http.StatusBadRequest, fmt.Errorf("upload job has no parsed documents to chunk")
+		return nil, http.StatusBadRequest, fmt.Errorf("upload job has no unpaused parsed documents to chunk")
 	}
 	job.phase = rag.IngestPhaseChunk
 	job.status = "running"
@@ -558,6 +566,7 @@ func (s *uploadJobStore) beginChunk(id string, opts rag.IngestOptions) ([]rag.Pa
 	job.chunkOptions = opts.ChunkOptions
 	job.results = nil
 	job.chunkErrors = nil
+	job.docCancels = nil
 	job.errors = append([]rag.IngestIssue(nil), job.parseErrors...)
 	job.skipped = append([]rag.IngestIssue(nil), job.parseSkipped...)
 	job.started = time.Now()
@@ -570,7 +579,6 @@ func (s *uploadJobStore) beginChunk(id string, opts rag.IngestOptions) ([]rag.Pa
 		job.entries[i].Message = ""
 		job.entries[i].FailedPhase = ""
 	}
-	job.parsed = append([]rag.ParsedDocument(nil), docs...)
 	s.persistLocked(job, "chunk_started", "")
 	return append([]rag.ParsedDocument(nil), docs...), http.StatusAccepted, nil
 }
@@ -614,7 +622,13 @@ func (s *uploadJobStore) finishChunk(id string, batch *rag.IngestBatchResult, er
 				File: issue.File, Status: rag.IngestEntrySkipped, Message: issue.Message,
 			})
 		}
+		for _, issue := range batch.Paused {
+			s.applyFinalEntryLocked(job, rag.IngestEntry{
+				File: issue.File, Status: rag.IngestEntryParsed, Paused: true, Message: "paused; ready to chunk",
+			})
+		}
 	}
+	job.docCancels = nil
 	if err != nil {
 		job.status = "failed"
 		job.errMsg = err.Error()
@@ -627,6 +641,21 @@ func (s *uploadJobStore) finishChunk(id string, batch *rag.IngestBatchResult, er
 		}
 		s.retainParsedDocsLocked(job)
 		s.persistLocked(job, "chunk_failed", err.Error())
+		s.pruneLocked()
+		return
+	}
+	if batch != nil && len(batch.Paused) > 0 && err == nil {
+		// Some entries were paused (or cancelled while processing). Keep the job
+		// resumable and leave passed/failed/paused entries in their final states.
+		job.status = "parsed"
+		job.errMsg = ""
+		for i := range job.entries {
+			if job.entries[i].Status == rag.IngestEntryPending || job.entries[i].Status == rag.IngestEntryProcessing {
+				job.entries[i].Status = rag.IngestEntryParsed
+			}
+		}
+		s.retainParsedDocsLocked(job)
+		s.persistLocked(job, "chunk_paused", "chunking paused; resume remaining entries")
 		s.pruneLocked()
 		return
 	}
@@ -803,7 +832,6 @@ func snapshotFromDetail(detail *rag.IngestDetail) uploadJobSnapshot {
 				ProjectID:     detail.ProjectID,
 				DocID:         en.DocID,
 				FilePath:      en.File,
-				Status:        "processed",
 				Chunks:        en.Chunks,
 				Tokens:        en.Tokens,
 				ParseEngine:   en.Parser,
@@ -851,7 +879,44 @@ func (s *uploadJobStore) adopt(detail *rag.IngestDetail) uploadJobSnapshot {
 	if detail.Status == rag.IngestStatusCompleted || detail.Status == rag.IngestStatusCompletedWithError {
 		job.finished = now
 	}
-	for _, en := range detail.Entries {
+	recovered := false
+	recoveryMessage := ""
+	if detail.Status == rag.IngestStatusChunking || (detail.Status == rag.IngestStatusParsing && detail.Phase == rag.IngestPhaseChunk) {
+		// A persisted chunking phase with no in-memory job means the server was
+		// restarted or crashed mid-chunk. Keep completed/failed entries and put
+		// interrupted entries back into the parsed state ready for chunking.
+		for i := range job.entries {
+			en := &job.entries[i]
+			if en.Status == rag.IngestEntryPending || en.Status == rag.IngestEntryProcessing {
+				en.Status = rag.IngestEntryParsed
+				en.Chunks = 0
+				en.Tokens = 0
+				en.Error = ""
+				en.FailedPhase = ""
+				en.Message = "ready to chunk after server restart"
+			}
+		}
+		job.phase = rag.IngestPhaseChunk
+		job.status = "parsed"
+		job.errMsg = ""
+		recovered = true
+		recoveryMessage = "chunking interrupted; remaining parsed entries are ready to retry"
+	} else if detail.Status == rag.IngestStatusParsing {
+		for i := range job.entries {
+			en := &job.entries[i]
+			if en.Status == rag.IngestEntryPending || en.Status == rag.IngestEntryProcessing {
+				en.Status = rag.IngestEntryFailed
+				en.Error = "server restarted during parsing"
+				en.FailedPhase = rag.IngestPhaseParse
+			}
+		}
+		job.phase = rag.IngestPhaseParse
+		job.status = "failed"
+		job.errMsg = "server restarted during parsing"
+		recovered = true
+		recoveryMessage = job.errMsg
+	}
+	for _, en := range job.entries {
 		switch en.Status {
 		case rag.IngestEntryFailed:
 			phase := en.FailedPhase
@@ -882,7 +947,101 @@ func (s *uploadJobStore) adopt(detail *rag.IngestDetail) uploadJobSnapshot {
 	job.skipped = append([]rag.IngestIssue(nil), job.parseSkipped...)
 	s.jobs[job.id] = job
 	s.order = append(s.order, job.id)
+	if recovered {
+		s.persistLocked(job, "recovered", recoveryMessage)
+	}
 	return s.snapshotLocked(job)
+}
+
+func (s *uploadJobStore) setDocCancel(id, file string, cancel context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.jobs[id]
+	if job == nil {
+		return
+	}
+	if job.docCancels == nil {
+		job.docCancels = map[string]context.CancelFunc{}
+	}
+	job.docCancels[file] = cancel
+}
+
+func (s *uploadJobStore) entryPaused(id, file string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.jobs[id]
+	if job == nil {
+		return false
+	}
+	for _, en := range job.entries {
+		if en.File == file {
+			return en.Paused
+		}
+	}
+	return false
+}
+
+// setEntryPaused toggles the paused flag on one entry. Pausing an actively
+// processing chunk cancels its context so it returns to parsed/paused.
+func (s *uploadJobStore) setEntryPaused(id, entryID string, paused bool) (uploadJobSnapshot, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.jobs[id]
+	if job == nil {
+		return uploadJobSnapshot{}, http.StatusNotFound, fmt.Errorf("upload job not found")
+	}
+	idx := -1
+	for i := range job.entries {
+		if job.entries[i].ID == entryID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return uploadJobSnapshot{}, http.StatusNotFound, fmt.Errorf("ingest entry not found")
+	}
+	en := &job.entries[idx]
+	if paused {
+		switch en.Status {
+		case rag.IngestEntryParsed, rag.IngestEntryPending, rag.IngestEntryProcessing:
+		default:
+			return uploadJobSnapshot{}, http.StatusConflict, fmt.Errorf("entry cannot be paused in status %s", en.Status)
+		}
+		en.Paused = true
+		en.Message = "paused; ready to chunk"
+		if en.Status == rag.IngestEntryPending {
+			en.Status = rag.IngestEntryParsed
+			en.Chunks = 0
+			en.Tokens = 0
+			en.Error = ""
+			en.FailedPhase = ""
+		}
+		if en.Status == rag.IngestEntryProcessing {
+			en.Error = ""
+			en.FailedPhase = ""
+			if cancel := job.docCancels[en.File]; cancel != nil {
+				cancel()
+			}
+		}
+	} else {
+		if en.Status == rag.IngestEntryFailed || en.Status == rag.IngestEntryPassed || en.Status == rag.IngestEntrySkipped {
+			return uploadJobSnapshot{}, http.StatusConflict, fmt.Errorf("entry cannot be resumed in status %s", en.Status)
+		}
+		en.Paused = false
+		if en.Status == rag.IngestEntryPending || en.Status == rag.IngestEntryProcessing {
+			en.Status = rag.IngestEntryParsed
+		}
+		en.Message = "ready to chunk"
+		delete(job.docCancels, en.File)
+	}
+	stage := "entry_paused"
+	message := "paused; ready to chunk"
+	if !paused {
+		stage = "entry_resumed"
+		message = "ready to chunk"
+	}
+	s.persistLocked(job, stage, message, entryID)
+	return s.snapshotLocked(job), http.StatusOK, nil
 }
 
 func (s *uploadJobStore) remove(id string) {
@@ -1211,6 +1370,12 @@ func startChunkJob(store *uploadJobStore, engine *rag.Engine, jobID string, docs
 	opts.OnEntry = func(entry rag.IngestEntry) {
 		store.updateEntry(jobID, entry)
 	}
+	opts.ShouldPause = func(file string) bool {
+		return store.entryPaused(jobID, file)
+	}
+	opts.OnDocStart = func(file string, cancel context.CancelFunc) {
+		store.setDocCancel(jobID, file, cancel)
+	}
 	go func() {
 		start := time.Now()
 		slog.Info("upload chunk job started", "job_id", jobID, "documents", len(docs), "strategy", opts.Strategy)
@@ -1220,15 +1385,17 @@ func startChunkJob(store *uploadJobStore, engine *rag.Engine, jobID string, docs
 			slog.Error("upload chunk job failed", "job_id", jobID, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 			return
 		}
-		results, errorsCount := 0, 0
+		results, errorsCount, pausedCount := 0, 0, 0
 		if batch != nil {
 			results = len(batch.Results)
 			errorsCount = len(batch.Errors)
+			pausedCount = len(batch.Paused)
 		}
 		slog.Info("upload chunk job finished",
 			"job_id", jobID,
 			"documents", results,
 			"errors", errorsCount,
+			"paused", pausedCount,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
 	}()

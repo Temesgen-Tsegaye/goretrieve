@@ -1,5 +1,6 @@
 .PHONY: bench build serve web-install web-dev web-build web-lint \
-	docling-up docling-down docling-logs postgres-up postgres-down
+	docling-up docling-down docling-logs postgres-up postgres-down \
+	neo4j-up neo4j-down neo4j-logs
 
 build:
 	go build -o bin/rag ./cmd/rag
@@ -24,6 +25,15 @@ postgres-up:
 
 postgres-down:
 	docker compose --profile postgres down
+
+neo4j-up:
+	docker compose --profile neo4j up -d neo4j
+
+neo4j-down:
+	docker compose --profile neo4j down
+
+neo4j-logs:
+	docker compose logs -f neo4j
 
 docling-up:
 	docker compose up -d docling

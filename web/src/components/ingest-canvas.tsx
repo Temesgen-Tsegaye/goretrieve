@@ -15,7 +15,16 @@ import {
   type NodeTypes,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import { IconAlert, IconMaximize, IconMinimize, IconTrash, IconUpload, IconX } from "@/components/icons";
+import {
+  IconAlert,
+  IconMaximize,
+  IconMinimize,
+  IconPause,
+  IconPlay,
+  IconTrash,
+  IconUpload,
+  IconX,
+} from "@/components/icons";
 import { api, type IngestDetail, type IngestEntry } from "@/lib/api";
 
 type TreeNode = {
@@ -37,8 +46,10 @@ type IngestNodeData = {
   entry?: IngestEntry;
   clickable: boolean;
   root: boolean;
+  paused: boolean;
   tooltip: string;
   onDelete?: () => void;
+  onPause?: () => void;
 };
 
 type IngestFlowNode = Node<IngestNodeData>;
@@ -56,6 +67,7 @@ const STATUS_STYLE: Record<string, { label: string; stroke: string; fill: string
   passed: { label: "Indexed", stroke: "#34d399", fill: "rgba(52,211,153,0.12)", text: "#a7f3d0" },
   failed: { label: "Failed", stroke: "#f87171", fill: "rgba(248,113,113,0.14)", text: "#fecaca" },
   skipped: { label: "Skipped", stroke: "#fbbf24", fill: "rgba(251,191,36,0.12)", text: "#fde68a" },
+  paused: { label: "Paused", stroke: "#c084fc", fill: "rgba(192,132,252,0.12)", text: "#e9d5ff" },
   group: { label: "Folder", stroke: "#52525b", fill: "rgba(63,63,70,0.35)", text: "#e4e4e7" },
 };
 
@@ -164,15 +176,26 @@ function buildTree(batchName: string, entries: IngestEntry[]): TreeNode {
   return root;
 }
 
-function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>): { nodes: IngestFlowNode[]; edges: Edge[] } {
+function toFlow(
+  root: TreeNode,
+  onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>,
+  onPauseEntry?: (entry: IngestEntry) => void | Promise<void>,
+): { nodes: IngestFlowNode[]; edges: Edge[] } {
   const nodes: IngestFlowNode[] = [];
   const edges: Edge[] = [];
   const walk = (node: TreeNode) => {
-    const style = STATUS_STYLE[node.status] ?? STATUS_STYLE.group;
     const entry = node.entry;
+    const displayStatus = entry?.paused ? "paused" : node.status;
+    const style = STATUS_STYLE[displayStatus] ?? STATUS_STYLE.group;
     const clickable = Boolean(entry && (entry.status === "failed" || entry.doc_id));
-    const sub =
-      entry?.status === "passed" && entry.chunks
+    const canPause = Boolean(
+      entry &&
+        onPauseEntry &&
+        (entry.status === "parsed" || entry.status === "pending" || entry.status === "processing"),
+    );
+    const sub = entry?.paused
+      ? "Paused · ready to resume"
+      : entry?.status === "passed" && entry.chunks
         ? `Indexed · ${entry.chunks} chunks`
         : entry?.status === "failed"
           ? entry.failed_phase === "chunk"
@@ -203,15 +226,18 @@ function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | P
         entry,
         clickable,
         root: node.depth === 0,
+        paused: Boolean(entry?.paused),
         tooltip,
         onDelete: entry && onDeleteEntry ? () => void onDeleteEntry(entry) : undefined,
+        onPause: canPause && entry && onPauseEntry ? () => void onPauseEntry(entry) : undefined,
       },
       draggable: false,
       selectable: false,
       connectable: false,
     });
     for (const child of node.children) {
-      const childStyle = STATUS_STYLE[child.status] ?? STATUS_STYLE.pending;
+      const childStatus = child.entry?.paused ? "paused" : child.status;
+      const childStyle = STATUS_STYLE[childStatus] ?? STATUS_STYLE.pending;
       edges.push({
         id: `edge-${node.key}-${child.key}`,
         source: node.key,
@@ -221,9 +247,9 @@ function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | P
           stroke: childStyle.stroke,
           strokeOpacity: 0.55,
           strokeWidth: 1.5,
-          strokeDasharray: child.status === "pending" ? "4 4" : undefined,
+          strokeDasharray: childStatus === "pending" || childStatus === "paused" ? "4 4" : undefined,
         },
-        animated: child.status === "processing",
+        animated: childStatus === "processing",
       });
       walk(child);
     }
@@ -233,18 +259,18 @@ function toFlow(root: TreeNode, onDeleteEntry?: (entry: IngestEntry) => void | P
 }
 
 function IngestNode({ data }: NodeProps<IngestFlowNode>) {
-  const style = STATUS_STYLE[data.status] ?? STATUS_STYLE.group;
+  const style = data.paused ? STATUS_STYLE.paused : (STATUS_STYLE[data.status] ?? STATUS_STYLE.group);
   return (
     <div
       title={data.tooltip}
-      className={`relative rounded-xl border px-3 py-2 pr-8 text-left shadow-lg shadow-black/20 ${data.clickable ? "cursor-pointer" : ""}`}
+      className={`relative rounded-xl border px-3 py-2 pr-14 text-left shadow-lg shadow-black/20 ${data.clickable ? "cursor-pointer" : ""}`}
       style={{
         width: NODE_W,
         minHeight: NODE_H,
         background: style.fill,
         borderColor: style.stroke,
         borderWidth: data.root ? 1.8 : 1.4,
-        borderStyle: data.status === "pending" ? "dashed" : "solid",
+        borderStyle: data.paused || data.status === "pending" ? "dashed" : "solid",
       }}
     >
       <Handle type="target" position={Position.Left} style={{ opacity: 0, width: 1, height: 1, border: "none" }} />
@@ -260,22 +286,44 @@ function IngestNode({ data }: NodeProps<IngestFlowNode>) {
         </div>
       </div>
       <Handle type="source" position={Position.Right} style={{ opacity: 0, width: 1, height: 1, border: "none" }} />
-      {data.entry && data.onDelete ? (
-        <button
-          type="button"
-          title="Delete entry"
-          aria-label="Delete entry"
-          className="nodrag absolute right-1.5 top-1.5 rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onDelete?.();
-          }}
-        >
-          <IconTrash className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
+      <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+        {data.entry && data.onPause ? (
+          <button
+            type="button"
+            title={data.paused ? "Resume entry" : "Pause entry"}
+            aria-label={data.paused ? "Resume entry" : "Pause entry"}
+            className={`nodrag rounded-md p-1 transition ${
+              data.paused
+                ? "text-violet-300 hover:bg-violet-500/15 hover:text-violet-200"
+                : "text-zinc-500 hover:bg-violet-500/15 hover:text-violet-300"
+            }`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onPause?.();
+            }}
+          >
+            {data.paused ? <IconPlay className="h-3.5 w-3.5" /> : <IconPause className="h-3.5 w-3.5" />}
+          </button>
+        ) : null}
+        {data.entry && data.onDelete ? (
+          <button
+            type="button"
+            title="Delete entry"
+            aria-label="Delete entry"
+            className="nodrag rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onDelete?.();
+            }}
+          >
+            <IconTrash className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -288,6 +336,7 @@ export function IngestCanvas({
   entries,
   onRefresh,
   onDeleteEntry,
+  onPauseEntry,
   compact = false,
 }: {
   batchId: string;
@@ -295,13 +344,14 @@ export function IngestCanvas({
   entries: IngestEntry[];
   onRefresh?: (detail?: IngestDetail) => void | Promise<void>;
   onDeleteEntry?: (entry: IngestEntry) => void | Promise<void>;
+  onPauseEntry?: (entry: IngestEntry) => void | Promise<void>;
   compact?: boolean;
 }) {
   const [replacing, setReplacing] = useState<IngestEntry | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const flowRef = useRef<ReactFlowInstance<IngestFlowNode, Edge> | null>(null);
   const root = useMemo(() => buildTree(batchName, entries), [batchName, entries]);
-  const flow = useMemo(() => toFlow(root, onDeleteEntry), [root, onDeleteEntry]);
+  const flow = useMemo(() => toFlow(root, onDeleteEntry, onPauseEntry), [root, onDeleteEntry, onPauseEntry]);
 
   useEffect(() => {
     if (!fullscreen) return;

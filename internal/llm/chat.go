@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/model/openaimodel"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/genai"
@@ -50,6 +51,7 @@ type Client struct {
 	cfg      Config
 	key      string
 	timeout  time.Duration
+	llmModel model.LLM
 	adkAgent agent.Agent
 	initErr  error
 }
@@ -84,6 +86,7 @@ func (c *Client) init() {
 		c.initErr = err
 		return
 	}
+	c.llmModel = model
 	system := c.cfg.SystemPrompt
 	if strings.TrimSpace(system) == "" {
 		system = DefaultConfig().SystemPrompt
@@ -199,6 +202,64 @@ func (c *Client) Answer(ctx context.Context, question, contextText string) (*Ans
 		return nil, errors.New("llm: provider returned an empty answer")
 	}
 	return &Answer{Answer: answer, Model: c.cfg.Model}, nil
+}
+
+// Complete runs a single-turn chat completion with an explicit system prompt.
+// It is used for structured extraction tasks such as graph entity/relation
+// extraction.
+func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	if err := c.Available(); err != nil {
+		return "", err
+	}
+	if c.llmModel == nil {
+		return "", errors.New("llm: chat model is not initialized")
+	}
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	temperature := float32(0.1)
+	req := &model.LLMRequest{
+		Model:    c.cfg.Model,
+		Contents: []*genai.Content{genai.NewContentFromText(userPrompt, genai.RoleUser)},
+		Config: &genai.GenerateContentConfig{
+			Temperature:       &temperature,
+			SystemInstruction: genai.NewContentFromText(systemPrompt, "system"),
+		},
+	}
+	var reply strings.Builder
+	for resp, err := range c.llmModel.GenerateContent(ctx, req, false) {
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return "", fmt.Errorf("llm: completion timed out after %s: %w", c.timeout, err)
+			}
+			return "", fmt.Errorf("llm: completion failed: %w", err)
+		}
+		if resp == nil {
+			continue
+		}
+		if resp.ErrorCode != "" || resp.ErrorMessage != "" {
+			msg := resp.ErrorMessage
+			if msg == "" {
+				msg = resp.ErrorCode
+			} else if resp.ErrorCode != "" {
+				msg = resp.ErrorCode + ": " + msg
+			}
+			return "", fmt.Errorf("llm: provider error: %s", msg)
+		}
+		if resp.Content != nil {
+			if text := contentText(resp.Content); text != "" {
+				reply.Reset()
+				reply.WriteString(text)
+			}
+		}
+	}
+	out := strings.TrimSpace(reply.String())
+	if out == "" {
+		return "", errors.New("llm: provider returned an empty completion")
+	}
+	return out, nil
 }
 
 func contentText(content *genai.Content) string {

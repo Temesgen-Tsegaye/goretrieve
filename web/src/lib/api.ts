@@ -54,6 +54,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export interface ConfigInfo {
   storage_backend: string;
+  graph_enabled: boolean;
+  graph_backend: string;
+  graph_extraction: string;
   embedding_provider: string;
   embedding_model: string;
   embedding_dimension: number;
@@ -81,9 +84,9 @@ export interface ConfigInfo {
 export interface Stats {
   project_id?: string;
   documents: number;
-  processed: number;
-  failed: number;
   chunks: number;
+  entities: number;
+  relations: number;
   tokens: number;
   storage: string;
   embedding_provider: string;
@@ -97,7 +100,6 @@ export interface IngestResult {
   project_id?: string;
   doc_id: string;
   file_path: string;
-  status: string;
   chunks: number;
   tokens: number;
   chunk_method: string;
@@ -137,6 +139,7 @@ export interface IngestEntry {
   replacement_path?: string;
   size_bytes?: number;
   failed_phase?: string;
+  paused?: boolean;
   metadata?: Record<string, unknown>;
   created_at?: number;
   updated_at?: number;
@@ -185,6 +188,7 @@ export interface IngestBatch {
   failed_entries: number;
   parse_failed_entries: number;
   chunk_failed_entries: number;
+  paused_entries: number;
   skipped_entries: number;
   created_at: number;
   updated_at: number;
@@ -220,6 +224,24 @@ export interface IngestBatchResult {
   results: IngestResult[];
   errors?: IngestIssue[];
   skipped?: IngestIssue[];
+}
+
+export interface GraphEntity {
+  name: string;
+  entity_type?: string;
+  description?: string;
+  source_ids?: string[];
+  file_paths?: string[];
+}
+
+export interface GraphRelation {
+  source: string;
+  target: string;
+  description?: string;
+  keywords?: string[];
+  weight?: number;
+  source_ids?: string[];
+  file_paths?: string[];
 }
 
 export interface IngestTextPayload {
@@ -262,6 +284,8 @@ export interface SearchHit {
   score: number;
   vector_score: number;
   keyword_score: number;
+  graph_score?: number;
+  matched_entities?: string[];
   tokens: number;
   order: number;
   heading?: HeadingRef;
@@ -336,6 +360,7 @@ export const api = {
     request<{ deleted: string }>(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
   config: () => request<ConfigInfo>("/api/config"),
   stats: () => request<Stats>("/api/stats"),
+  graph: () => request<{ project_id: string; entities: GraphEntity[]; relations: GraphRelation[] }>("/api/graph"),
   parserRouting: () => request<ParserRoutingResponse>("/api/parser/routing"),
   updateParserRouting: (config: RoutingConfig) =>
     request<ParserRoutingResponse>("/api/parser/routing", {
@@ -369,6 +394,16 @@ export const api = {
     request<{ deleted: string; batch_deleted?: boolean; detail?: IngestDetail }>(
       `/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}`,
       { method: "DELETE" },
+    ),
+  pauseIngestEntry: (batchId: string, entryId: string) =>
+    request<UploadJob>(
+      `/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}/pause`,
+      { method: "POST" },
+    ),
+  resumeIngestEntry: (batchId: string, entryId: string) =>
+    request<UploadJob>(
+      `/api/ingests/${encodeURIComponent(batchId)}/entries/${encodeURIComponent(entryId)}/resume`,
+      { method: "POST" },
     ),
   chunkIngest: (id: string, payload: ChunkUploadPayload) =>
     request<unknown>(`/api/ingests/${encodeURIComponent(id)}/chunk`, {

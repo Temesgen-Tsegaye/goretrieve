@@ -66,6 +66,31 @@ storage:
   kv_table: goretrieve_kv
   vector_table: goretrieve_chunks_vdb
 
+graph:
+  # GraphRAG entity/relation graph. "neo4j" uses the Bolt driver and the
+  # compose service (`make neo4j-up`); "memory" is an in-process fallback for
+  # tests/local experiments. `auto` extraction uses the LLM when available and
+  # falls back to deterministic heuristic extraction offline.
+  enabled: true
+  backend: neo4j # memory | neo4j
+  uri: bolt://localhost:7687
+  uri_env: NEO4J_URI
+  username: neo4j
+  username_env: NEO4J_USERNAME
+  # Local development default matches compose.yaml; override with NEO4J_PASSWORD.
+  password: goretrieve-dev-password
+  password_env: NEO4J_PASSWORD
+  database: neo4j
+  extraction: auto # auto | llm | heuristic | off
+  max_hops: 1
+  weight: 0.3 # graph contribution to hybrid retrieval
+  entity_top_k: 8
+  # LLM extraction guards for very large documents (chunked logs/archives).
+  # Lower max_chunks_per_doc = faster indexing; increase if graph quality is
+  # more important than speed.
+  max_chunks_per_doc: 8
+  extraction_workers: 8
+
 embedding:
   # "local" = dependency-free lexical hashing embeddings (works offline; cosine
   # similarity reflects word/bigram overlap, not deep semantics).

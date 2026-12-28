@@ -27,6 +27,22 @@ func newTestPipeline(t *testing.T) (*Pipeline, *MemoryKVStore, *MemoryVectorStor
 	return p, kv, vec, emb
 }
 
+func readDocStatus(t *testing.T, kv KVStore, docID string) DocStatusRecord {
+	t.Helper()
+	data, ok, err := kv.Get(context.Background(), NSDocStatus, docID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatalf("doc_status record missing for %s", docID)
+	}
+	var stored DocStatusRecord
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
 func TestPipelineProcessDocument(t *testing.T) {
 	dir := t.TempDir()
 	blocks := []Block{
@@ -50,39 +66,26 @@ func TestPipelineProcessDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status.Status != StatusProcessed {
-		t.Fatalf("status = %s", res.Status.Status)
-	}
 	if res.ChunkMethod != ChunkMethodParagraphSemantic {
 		t.Fatalf("method = %s", res.ChunkMethod)
 	}
 	if len(res.Chunks) == 0 {
 		t.Fatal("no chunks produced")
 	}
-	if res.Status.ChunksCount != len(res.Chunks) {
-		t.Fatalf("chunks_count = %d want %d", res.Status.ChunksCount, len(res.Chunks))
-	}
-	if res.Status.Metadata["chunk_method"] != ChunkMethodParagraphSemantic {
-		t.Fatalf("metadata = %v", res.Status.Metadata)
-	}
-	if res.Status.Metadata["parse_engine"] != "native" {
-		t.Fatalf("parse_engine metadata = %v", res.Status.Metadata["parse_engine"])
-	}
 
 	// full_docs and doc_status persisted.
 	if _, ok, _ := kv.Get(context.Background(), NSFullDocs, "doc1"); !ok {
 		t.Fatal("full_docs record missing")
 	}
-	statusData, ok, _ := kv.Get(context.Background(), NSDocStatus, "doc1")
-	if !ok {
-		t.Fatal("doc_status record missing")
-	}
-	var stored DocStatusRecord
-	if err := json.Unmarshal(statusData, &stored); err != nil {
-		t.Fatal(err)
-	}
+	stored := readDocStatus(t, kv, "doc1")
 	if stored.Status != StatusProcessed || stored.ChunksCount != len(res.Chunks) {
 		t.Fatalf("stored status = %+v", stored)
+	}
+	if stored.Metadata["chunk_method"] != ChunkMethodParagraphSemantic {
+		t.Fatalf("metadata = %v", stored.Metadata)
+	}
+	if stored.Metadata["parse_engine"] != "native" {
+		t.Fatalf("parse_engine metadata = %v", stored.Metadata["parse_engine"])
 	}
 
 	// text_chunks persisted with matching vectors.
@@ -95,8 +98,8 @@ func TestPipelineProcessDocument(t *testing.T) {
 		t.Fatalf("chunks_vdb len = %d want %d", len(vecAll), len(res.Chunks))
 	}
 	for i, key := range sortedChunkKeys(res.Chunks) {
-		if i >= len(res.Status.ChunksList) || res.Status.ChunksList[i] != key {
-			t.Fatalf("chunks_list mismatch at %d: %v vs %s", i, res.Status.ChunksList, key)
+		if i >= len(stored.ChunksList) || stored.ChunksList[i] != key {
+			t.Fatalf("chunks_list mismatch at %d: %v vs %s", i, stored.ChunksList, key)
 		}
 		if _, ok := texts[key]; !ok {
 			t.Fatalf("text chunk %s missing", key)
@@ -114,7 +117,7 @@ func TestPipelineProcessDocument(t *testing.T) {
 	}
 
 	// Similarity search finds the chunk.
-	firstKey := res.Status.ChunksList[0]
+	firstKey := stored.ChunksList[0]
 	queryVec, err := emb.Embed(context.Background(), []string{res.Chunks[firstKey].Content})
 	if err != nil {
 		t.Fatal(err)
@@ -132,8 +135,8 @@ func TestPipelineProcessDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res2.Status.Status != StatusProcessed || len(res2.Chunks) != len(res.Chunks) {
-		t.Fatalf("reprocess result: %+v", res2.Status)
+	if readDocStatus(t, kv, "doc1").Status != StatusProcessed || len(res2.Chunks) != len(res.Chunks) {
+		t.Fatalf("reprocess result: %+v", res2.Chunks)
 	}
 }
 
@@ -158,7 +161,7 @@ func TestPipelineRawContentAndResumePurge(t *testing.T) {
 	if len(res1.Chunks) != 3 {
 		t.Fatalf("got %d chunks", len(res1.Chunks))
 	}
-	oldKeys := append([]string(nil), res1.Status.ChunksList...)
+	oldKeys := append([]string(nil), readDocStatus(t, kv, "doc1").ChunksList...)
 
 	// Reprocess same doc with shorter content: old chunks must be purged.
 	res2, err := p.ProcessDocument(ctx, DocumentInput{
@@ -186,8 +189,9 @@ func TestPipelineRawContentAndResumePurge(t *testing.T) {
 	if len(vecAll) != 1 {
 		t.Fatalf("old vectors not purged: %v", vecAll)
 	}
+	newStatus := readDocStatus(t, kv, "doc1")
 	for _, k := range oldKeys {
-		if k == res2.Status.ChunksList[0] {
+		if k == newStatus.ChunksList[0] {
 			continue
 		}
 		if _, ok := texts[k]; ok {
@@ -261,7 +265,7 @@ func TestPipelineValidationAndVectorChunking(t *testing.T) {
 	}
 
 	// Parse options containing ! (skip KG) are accepted by the chunking phase.
-	resSkip, err := p.ProcessDocument(context.Background(), DocumentInput{
+	_, err = p.ProcessDocument(context.Background(), DocumentInput{
 		DocID:          "docskip",
 		FilePath:       "s.txt",
 		ParseFormat:    ParseFormatRaw,
@@ -274,8 +278,8 @@ func TestPipelineValidationAndVectorChunking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resSkip.Status.Status != StatusProcessed {
-		t.Fatalf("status = %s", resSkip.Status.Status)
+	if readDocStatus(t, kv, "docskip").Status != StatusProcessed {
+		t.Fatalf("status = %s", readDocStatus(t, kv, "docskip").Status)
 	}
 }
 

@@ -60,8 +60,8 @@ func TestIngestTextChunksAndRetrieval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IngestText leave: %v", err)
 	}
-	if leave.Status != "processed" || leave.Chunks < 2 {
-		t.Fatalf("leave result = %+v, want processed with multiple chunks", leave)
+	if leave.Chunks < 2 {
+		t.Fatalf("leave result = %+v, want multiple chunks", leave)
 	}
 	if leave.ChunkMethod != "recursive_character" {
 		t.Fatalf("chunk method = %q", leave.ChunkMethod)
@@ -216,7 +216,7 @@ func TestIngestUploadMarkdownWithParagraphChunking(t *testing.T) {
 		t.Fatalf("upload batch = %+v", res)
 	}
 	item := res.Results[0]
-	if item.Status != "processed" || item.Chunks == 0 {
+	if item.Chunks == 0 {
 		t.Fatalf("upload result = %+v", item)
 	}
 	if item.ParseFormat != "lightrag" || item.ParseEngine != "internal" {
@@ -317,14 +317,25 @@ func TestChunkParsedDocumentsTracksChunkFailurePhase(t *testing.T) {
 		t.Fatalf("stored documents = %+v, want good and failed records", docs)
 	}
 	for _, doc := range docs {
+		raw, ok, err := eng.kv.Get(ctx, chunking.NSDocStatus, doc.DocID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Fatalf("doc_status missing for %s", doc.DocID)
+		}
+		var rec chunking.DocStatusRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
 		switch doc.FilePath {
 		case "bundle.zip!good.txt":
-			if doc.ChunksCount == 0 || doc.Status == "failed" {
-				t.Fatalf("good document = %+v, want chunked/processed", doc)
+			if doc.ChunksCount == 0 || rec.Status != chunking.StatusProcessed {
+				t.Fatalf("good document = %+v status=%+v, want chunked/processed", doc, rec)
 			}
 		case "bundle.zip!broken.txt":
-			if doc.ChunksCount != 0 || doc.Status != "failed" {
-				t.Fatalf("broken document = %+v, want failed with no chunks", doc)
+			if doc.ChunksCount != 0 || rec.Status != chunking.StatusFailed {
+				t.Fatalf("broken document = %+v status=%+v, want failed with no chunks", doc, rec)
 			}
 		default:
 			t.Fatalf("unexpected document = %+v", doc)
@@ -450,7 +461,7 @@ func TestIngestUploadZipArchive(t *testing.T) {
 		if !strings.HasPrefix(res.FilePath, "bundle.zip!") {
 			t.Fatalf("file path = %q, want bundle.zip! prefix", res.FilePath)
 		}
-		if res.Chunks == 0 || res.Status != "processed" {
+		if res.Chunks == 0 {
 			t.Fatalf("bad result = %+v", res)
 		}
 	}

@@ -37,6 +37,8 @@ function modeLabel(mode: string): string {
       return "Keyword (BM25)";
     case "vector":
       return "Vector";
+    case "graph":
+      return "Graph (Neo4j)";
     default:
       return mode;
   }
@@ -172,7 +174,7 @@ export function SearchView() {
       <PageHeader
         eyebrow="Retrieval"
         title="Search"
-        description="Run hybrid, keyword or vector retrieval over chunked documents. Toggle answer generation to synthesize a cited response from the retrieved context."
+        description="Run hybrid, keyword, vector or graph retrieval over chunked documents. Toggle answer generation to synthesize a cited response from the retrieved context."
       />
 
       <section className="card overflow-hidden">
@@ -407,7 +409,7 @@ export function SearchView() {
         <EmptyState
           icon={<IconLayers className="h-5 w-5" />}
           title="Retrieve grounded context"
-          description="Enter a question or phrase above. Hybrid mode blends BM25 keyword scores with vector similarity; retrieve chunks alone or generate a cited answer when an answer model is configured."
+          description="Enter a question or phrase above. Hybrid mode blends BM25 keyword scores, vector similarity and graph expansion; retrieve chunks alone or generate a cited answer when an answer model is configured."
           action={
             <Link href="/ingest" className="btn btn-primary">
               Ingest a document
@@ -437,6 +439,11 @@ function HitCard({ hit, index }: { hit: SearchHit; index: number }) {
           ) : null}
           {hit.keyword_score > 0 ? (
             <span className="chip font-mono">kw {hit.keyword_score.toFixed(2)}</span>
+          ) : null}
+          {hit.graph_score ? (
+            <span className="chip border-indigo-400/25 bg-indigo-400/10 font-mono text-indigo-200">
+              graph {hit.graph_score.toFixed(2)}
+            </span>
           ) : null}
           <span className="chip border-emerald-400/20 bg-emerald-400/10 font-mono text-emerald-300">
             {hit.score.toFixed(3)}
