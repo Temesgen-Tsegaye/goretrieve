@@ -75,7 +75,7 @@ func DeleteParserRouting(ctx context.Context, kv chunking.KVStore) error {
 }
 
 // OpenKV opens only the configured KV backend. It is used by CLI commands
-// (for example `rag routing`) that need to read or update persisted parser
+// (for example the HTTP API/UI) that need to read or update persisted parser
 // settings without building the full retrieval engine. The returned cleanup
 // function releases any backend resources.
 func OpenKV(ctx context.Context, cfg Config) (chunking.KVStore, func(), error) {

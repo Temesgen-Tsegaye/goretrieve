@@ -3,10 +3,10 @@
 	neo4j-up neo4j-down neo4j-logs
 
 build:
-	go build -o bin/rag ./cmd/rag
+	go build -o bin/goretrieve ./cmd/server
 
 serve:
-	go run ./cmd/rag serve
+	go run ./cmd/server
 
 web-install:
 	cd web && npm install

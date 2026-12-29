@@ -6,8 +6,8 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/jackc/pgx/v5 v5.11.0
+	github.com/neo4j/neo4j-go-driver/v5 v5.28.7
 	github.com/pgvector/pgvector-go v0.4.1
-	github.com/spf13/cobra v1.10.2
 	github.com/unitedrhino/docling v1.6.3
 	github.com/xuri/excelize/v2 v2.11.0
 	golang.org/x/net v0.65.0
@@ -50,7 +50,6 @@ require (
 	github.com/googleapis/gax-go/v2 v2.27.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
 	github.com/hhrutter/tiff v1.0.6 // indirect
-	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
@@ -64,7 +63,6 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/mrjoshuak/go-jpeg2000 v1.5.12 // indirect
-	github.com/neo4j/neo4j-go-driver/v5 v5.28.7 // indirect
 	github.com/nkiri/xls v0.0.4 // indirect
 	github.com/openai/openai-go/v3 v3.99.0 // indirect
 	github.com/pdfcpu/pdfcpu v0.15.0 // indirect
@@ -75,7 +73,6 @@ require (
 	github.com/raitucarp/epub v0.5.1 // indirect
 	github.com/richardlehane/mscfb v1.0.7 // indirect
 	github.com/richardlehane/msoleps v1.0.6 // indirect
-	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/tidwall/gjson v1.20.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect

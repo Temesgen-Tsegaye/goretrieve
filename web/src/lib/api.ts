@@ -26,7 +26,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers, cache: "no-store" });
   } catch {
     throw new ApiError(
-      `Cannot reach the goretrieve API${API_BASE ? ` at ${API_BASE}` : ""}. Make sure the Gin server is running (rag serve).`,
+      `Cannot reach the goretrieve API${API_BASE ? ` at ${API_BASE}` : ""}. Make sure the API server is running (go run ./cmd/server).`,
       0,
     );
   }
@@ -542,7 +542,7 @@ async function streamAnswer(payload: QueryPayload, handlers: StreamAnswerHandler
     });
   } catch {
     throw new ApiError(
-      `Cannot reach the goretrieve API${API_BASE ? ` at ${API_BASE}` : ""}. Make sure the Gin server is running (rag serve).`,
+      `Cannot reach the goretrieve API${API_BASE ? ` at ${API_BASE}` : ""}. Make sure the API server is running (go run ./cmd/server).`,
       0,
     );
   }

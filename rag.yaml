@@ -45,7 +45,7 @@ ocr:
   render_dpi: 150
 
 # ---------------------------------------------------------------------------
-# Retrieval / API settings (used by `rag serve`). The parser settings above
+# Retrieval / API settings (used by the API server). The parser settings above
 # are loaded by the same command, so this file stays the single config.
 # ---------------------------------------------------------------------------
 server:

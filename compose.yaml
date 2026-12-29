@@ -6,7 +6,7 @@
 # The CPU image is ~4.4 GB and downloads layout/OCR/table models on first use;
 # they are cached in the docling-cache volume.
 services:
-  # Optional persistent storage for `rag serve` (GORETRIEVE_STORAGE=postgres).
+  # Optional persistent storage for the API server (GORETRIEVE_STORAGE=postgres).
   # Start with: docker compose --profile postgres up -d postgres
   postgres:
     image: pgvector/pgvector:pg17
