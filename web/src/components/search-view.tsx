@@ -41,6 +41,8 @@ function modeLabel(mode: string): string {
       return "Vector";
     case "graph":
       return "Graph (Neo4j)";
+    case "global":
+      return "Global (compiled summaries)";
     default:
       return mode;
   }
@@ -364,6 +366,11 @@ export function SearchView() {
                   {result.mode_reason}
                 </span>
               ) : null}
+              {result.summaries && result.summaries.length > 0 ? (
+                <span className="chip border-sky-400/25 bg-sky-400/10 text-sky-200">
+                  {result.summaries.length} compiled {result.summaries.length === 1 ? "summary" : "summaries"}
+                </span>
+              ) : null}
               {result.graph_context && (result.graph_context.entities.length > 0 || result.graph_context.relations.length > 0) ? (
                 <span className="chip border-indigo-400/25 bg-indigo-400/10 text-indigo-200">
                   {result.graph_context.entities.length} entities · {result.graph_context.relations.length} relations
@@ -407,6 +414,31 @@ export function SearchView() {
               <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words px-4 py-4 font-mono text-xs leading-relaxed text-zinc-300 sm:px-5">
                 {result.context}
               </pre>
+            </section>
+          ) : null}
+
+          {result.summaries && result.summaries.length > 0 ? (
+            <section className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <h2 className="text-lg font-semibold tracking-tight text-zinc-50">Compiled dataset summaries</h2>
+                <span className="text-xs text-zinc-500">
+                  {result.summaries.length} knowledge {result.summaries.length === 1 ? "node" : "nodes"}
+                </span>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {result.summaries.map((summary) => (
+                  <article key={summary.summary_id} className="card p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="chip border-sky-400/20 bg-sky-400/10 font-mono text-sky-200">
+                        {summary.kind} · level {summary.level}
+                      </span>
+                      <span className="font-mono text-[11px] text-zinc-500">{summary.score.toFixed(3)}</span>
+                    </div>
+                    <h3 className="mt-2 text-sm font-semibold text-zinc-100">{summary.title}</h3>
+                    <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">{summary.summary}</p>
+                  </article>
+                ))}
+              </div>
             </section>
           ) : null}
 

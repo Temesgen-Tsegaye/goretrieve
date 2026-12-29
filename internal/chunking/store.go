@@ -18,6 +18,13 @@ const (
 	NSRelationChunks = "relation_chunks"
 	NSEntitiesVDB    = "entities_vdb"
 	NSRelationsVDB   = "relationships_vdb"
+
+	// Knowledge compilation artifacts (dataset-level community summaries and
+	// hierarchical summary tree).
+	NSCommunitySummaries = "community_summaries"
+	NSSummaryTree        = "summary_tree"
+	NSCompilationMeta    = "knowledge_compilation_meta"
+	NSSummariesVDB       = "knowledge_summaries_vdb"
 )
 
 // KVStore is the common interface for exact key/value records. Values are

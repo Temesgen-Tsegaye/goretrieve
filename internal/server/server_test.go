@@ -3,6 +3,7 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"goretrieve/internal/chunking"
 	"goretrieve/internal/parser"
 	"goretrieve/internal/rag"
 )
@@ -1180,5 +1182,53 @@ func TestStreamingAnswerEndpoint(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("SSE body missing %q:\n%s", want, body)
 		}
+	}
+}
+
+func TestKnowledgeCompilationEndpoints(t *testing.T) {
+	h, eng, _ := newTestServer(t)
+	ctx := context.Background()
+	if _, err := eng.IngestText(ctx, "Company leave policy grants twenty days of annual leave and up to five rollover days.", rag.IngestOptions{Name: "leave.txt", Strategy: "R"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := doJSON(t, h, http.MethodPost, "/api/knowledge/compile", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("compile status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var compiled chunking.CompilationResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &compiled); err != nil {
+		t.Fatal(err)
+	}
+	if compiled.Meta.ChunkCount == 0 || len(compiled.Tree) == 0 {
+		t.Fatalf("compile response = %+v", compiled)
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/knowledge/summaries", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("summaries status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var stored chunking.CompilationResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Meta.Fingerprint != compiled.Meta.Fingerprint || len(stored.Tree) != len(compiled.Tree) {
+		t.Fatalf("stored summaries mismatch")
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/retrieve", map[string]any{
+		"query": "overall summary of the whole dataset", "mode": "global", "top_k": 3,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("global retrieve status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var result struct {
+		Mode      string                   `json:"mode"`
+		Hits      []json.RawMessage        `json:"hits"`
+		Summaries []chunking.SummaryRecord `json:"summaries"`
+		Context   string                   `json:"context"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Mode != "global" || len(result.Summaries) == 0 || !strings.Contains(result.Context, "Dataset knowledge summaries:") {
+		t.Fatalf("global retrieve result = %+v", result)
 	}
 }

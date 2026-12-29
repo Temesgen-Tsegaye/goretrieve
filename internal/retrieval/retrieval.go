@@ -26,6 +26,7 @@ const (
 	ModeVector  = "vector"
 	ModeHybrid  = "hybrid"
 	ModeGraph   = "graph"
+	ModeGlobal  = "global"
 )
 
 // ModeDecision is the retrieval strategy chosen for one query.
@@ -52,6 +53,7 @@ type Config struct {
 	GraphWeight   float64     `yaml:"graph_weight" json:"graph_weight"`
 	GraphMaxHops  int         `yaml:"graph_max_hops" json:"graph_max_hops"`
 	GraphTopK     int         `yaml:"graph_top_k" json:"graph_top_k"`
+	SummaryTopK   int         `yaml:"summary_top_k" json:"summary_top_k"`
 	Planner       ModePlanner `yaml:"-" json:"-"`
 	// KeywordExtractor extracts low/high-level query keywords (LightRAG's
 	// KEYWORD LLM role). It is optional; graph search falls back to lexical
@@ -60,6 +62,15 @@ type Config struct {
 	// Reranker optionally reorders retrieved hits with a cross-encoder rerank
 	// endpoint. Failures fall back to the original retrieval order.
 	Reranker Reranker `yaml:"-" json:"-"`
+	// SummaryRefresher lazily compiles dataset-level community summaries and
+	// the hierarchical summary tree before global retrieval runs.
+	SummaryRefresher SummaryRefresher `yaml:"-" json:"-"`
+}
+
+// SummaryRefresher ensures compiled dataset summary artifacts exist for a
+// project (typically triggering lazy knowledge compilation).
+type SummaryRefresher interface {
+	EnsureSummaryArtifacts(ctx context.Context, projectID string) error
 }
 
 // QueryKeywords mirrors LightRAG's dual-level keyword extraction.
@@ -107,6 +118,19 @@ type Reranker interface {
 	Rerank(ctx context.Context, query string, documents []string) ([]RerankResult, error)
 }
 
+// SummaryHit is one compiled dataset-level summary (community report or
+// hierarchical summary tree node) selected for a global query.
+type SummaryHit struct {
+	SummaryID string   `json:"summary_id"`
+	Kind      string   `json:"kind"`
+	Level     int      `json:"level"`
+	Title     string   `json:"title"`
+	Summary   string   `json:"summary"`
+	Score     float64  `json:"score"`
+	SourceIDs []string `json:"source_ids,omitempty"`
+	FilePaths []string `json:"file_paths,omitempty"`
+}
+
 // GraphContext is the graph evidence used to retrieve chunks for a query. It
 // is also rendered into the answer prompt so the LLM sees entity/relation
 // descriptions rather than only supporting chunks.
@@ -127,6 +151,7 @@ func DefaultConfig() Config {
 		GraphWeight:   0.3,
 		GraphMaxHops:  1,
 		GraphTopK:     8,
+		SummaryTopK:   6,
 	}
 }
 
@@ -138,7 +163,7 @@ func (c Config) Normalize() Config {
 	}
 	c.DefaultMode = strings.ToLower(strings.TrimSpace(c.DefaultMode))
 	switch c.DefaultMode {
-	case ModeAuto, ModeKeyword, ModeVector, ModeHybrid, ModeGraph, "naive":
+	case ModeAuto, ModeKeyword, ModeVector, ModeHybrid, ModeGraph, ModeGlobal, "naive":
 	default:
 		c.DefaultMode = d.DefaultMode
 	}
@@ -171,6 +196,9 @@ func (c Config) Normalize() Config {
 	}
 	if c.GraphTopK <= 0 {
 		c.GraphTopK = d.GraphTopK
+	}
+	if c.SummaryTopK <= 0 {
+		c.SummaryTopK = d.SummaryTopK
 	}
 	return c
 }
@@ -210,6 +238,7 @@ type Result struct {
 	ModeReason    string         `json:"mode_reason,omitempty"`
 	Hits          []Hit          `json:"hits"`
 	GraphContext  *GraphContext  `json:"graph_context,omitempty"`
+	Summaries     []SummaryHit   `json:"summaries,omitempty"`
 	QueryKeywords *QueryKeywords `json:"query_keywords,omitempty"`
 	Context       string         `json:"context"`
 	Tokens        int            `json:"tokens"`
@@ -307,9 +336,9 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 		}
 	}
 	switch mode {
-	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph:
+	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph, ModeGlobal:
 	default:
-		return nil, fmt.Errorf("retrieval: unsupported mode %q (use auto, keyword, vector, hybrid or graph)", opts.Mode)
+		return nil, fmt.Errorf("retrieval: unsupported mode %q (use auto, keyword, vector, hybrid, graph or global)", opts.Mode)
 	}
 	topK := opts.TopK
 	if topK <= 0 {
@@ -325,9 +354,10 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 		projectID = "default"
 	}
 	var (
-		hits     []Hit
-		graphCtx *GraphContext
-		err      error
+		hits      []Hit
+		graphCtx  *GraphContext
+		summaries []SummaryHit
+		err       error
 	)
 	var keywords QueryKeywords
 	if r.cfg.KeywordExtractor != nil && (mode == ModeGraph || mode == ModeHybrid) {
@@ -346,12 +376,14 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 		hits, graphCtx, err = r.hybridSearch(ctx, query, keywords, topK, docID, projectID)
 	case ModeGraph:
 		hits, graphCtx, err = r.graphSearch(ctx, query, keywords, topK, docID, projectID)
+	case ModeGlobal:
+		hits, summaries, err = r.globalSearch(ctx, query, topK, docID, projectID)
 	}
 	if err != nil {
 		return nil, err
 	}
 	hits = r.applyRerank(ctx, query, hits)
-	contextText, tokens := BuildContext(hits, r.cfg.TokenBudget, r.tokenizer, graphCtx)
+	contextText, tokens := BuildContextFull(hits, r.cfg.TokenBudget, r.tokenizer, graphCtx, summaries)
 	kwPtr := (*QueryKeywords)(nil)
 	if !keywords.Empty() {
 		kwPtr = &keywords
@@ -363,6 +395,7 @@ func (r *Retriever) Search(ctx context.Context, query string, opts Options) (*Re
 		ModeReason:    modeReason,
 		Hits:          hits,
 		GraphContext:  graphCtx,
+		Summaries:     summaries,
 		QueryKeywords: kwPtr,
 		Context:       contextText,
 		Tokens:        tokens,
@@ -422,7 +455,7 @@ func (r *Retriever) applyRerank(ctx context.Context, query string, hits []Hit) [
 
 func validMode(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph:
+	case ModeKeyword, ModeVector, ModeHybrid, ModeGraph, ModeGlobal:
 		return true
 	default:
 		return false
@@ -431,7 +464,7 @@ func validMode(mode string) bool {
 
 func (r *Retriever) modeAvailable(mode string) bool {
 	switch mode {
-	case ModeKeyword:
+	case ModeKeyword, ModeGlobal:
 		return true
 	case ModeGraph:
 		return r.graph != nil
@@ -455,6 +488,16 @@ func HeuristicModePlan(query string) ModeDecision {
 			}
 		}
 		return false
+	}
+	if hasAny(
+		"across all documents", "across the dataset", "across the corpus", "all documents",
+		"entire dataset", "whole dataset", "whole corpus", "entire corpus",
+		"main themes", "key themes", "common themes", "major themes",
+		"overall summary", "dataset summary", "summarize the dataset", "summarize all",
+		"summary of all", "what are the main", "high-level overview", "global overview",
+		"trends across", "compare across documents", "timeline across",
+	) {
+		return ModeDecision{Mode: ModeGlobal, Reason: "dataset-wide question routed to compiled community/tree summaries"}
 	}
 	if hasAny(
 		"relationship", "related to", "connected", "connection", "between ",
@@ -1509,55 +1552,14 @@ func (idx *bm25Index) score(query, docID string) []scoredChunk {
 }
 
 // BuildContext renders retrieved chunks (and optional graph evidence) into a
-// token-budgeted prompt context. Graph entity/relationship descriptions are
-// placed before the chunks, consuming at most one third of the budget.
+// token-budgeted prompt context. It is kept as a convenience wrapper around
+// BuildContextFull for callers without compiled dataset summaries.
 func BuildContext(hits []Hit, budget int, tok chunking.Tokenizer, graph ...*GraphContext) (string, int) {
-	if budget <= 0 {
-		budget = 4000
+	var g *GraphContext
+	if len(graph) > 0 {
+		g = graph[0]
 	}
-	if tok == nil {
-		tok = chunking.RuneTokenizer{}
-	}
-	var b strings.Builder
-	used := 0
-	if len(graph) > 0 && graph[0] != nil {
-		if gtext := formatGraphContext(graph[0]); gtext != "" {
-			maxGraph := budget / 3
-			if len(hits) == 0 {
-				maxGraph = budget
-			}
-			if maxGraph > 0 {
-				trimmed, cost := fitBody(tok, "", gtext, maxGraph)
-				trimmed = strings.TrimSpace(trimmed)
-				if trimmed != "" && cost > 0 {
-					b.WriteString(trimmed)
-					used += cost
-				}
-			}
-		}
-	}
-	for i, h := range hits {
-		header := fmt.Sprintf("[%d] %s (%s)\n", i+1, displayPath(h.FilePath), h.ChunkID)
-		body := strings.TrimSpace(h.Content)
-		cost := len(tok.Encode(header + body))
-		if used+cost > budget {
-			if used > 0 {
-				break
-			}
-			// Always include a truncated first hit rather than nothing.
-			body, cost = fitBody(tok, header, body, budget-used)
-			if cost == 0 {
-				break
-			}
-		}
-		if b.Len() > 0 {
-			b.WriteString("\n\n")
-		}
-		b.WriteString(header)
-		b.WriteString(body)
-		used += cost
-	}
-	return b.String(), used
+	return BuildContextFull(hits, budget, tok, g, nil)
 }
 
 func formatGraphContext(g *GraphContext) string {

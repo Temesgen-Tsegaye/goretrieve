@@ -69,6 +69,8 @@ type Engine struct {
 
 	runtimeMu sync.Mutex
 	runtimes  map[string]*projectRuntime
+
+	compileMu sync.Mutex
 }
 
 // Entry statuses reported during ingestion progress.
@@ -454,9 +456,11 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		GraphMaxHops:     cfg.Graph.MaxHops,
 		GraphWeight:      cfg.Graph.Weight,
 		GraphTopK:        cfg.Graph.EntityTopK,
+		SummaryTopK:      cfg.Retrieval.SummaryTopK,
 		Planner:          newRetrievalModePlanner(e.keywordChat),
 		KeywordExtractor: e.keywordExtractor,
 		Reranker:         e.reranker,
+		SummaryRefresher: e,
 	}, e.graph)
 
 	if parserCfg.Converter.Enabled {
@@ -559,7 +563,7 @@ func (e *Engine) Info() Info {
 		OutputDir:               e.outputDir,
 		OriginalsDir:            e.originalDir,
 		SupportedStrategies:     []string{"F", "R", "V", "P", "C"},
-		SupportedModes:          []string{"auto", "hybrid", "keyword", "vector", "graph"},
+		SupportedModes:          []string{"auto", "hybrid", "keyword", "vector", "graph", "global"},
 		SupportedProcessOptions: []string{"i", "t", "e", "!"},
 	}
 }
@@ -687,6 +691,7 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 	}
 	rt.retriever.Invalidate()
 	e.invalidateAnswerCache(ctx, projectID)
+	e.invalidateKnowledgeCompilation(ctx, rt)
 	out := ingestResultFrom(docID, name, projectID, res, chunking.ParseFormatRaw, "", "", time.Since(start))
 	slog.Info("text ingest complete", "project_id", projectID, "name", name, "doc_id", docID, "chunks", out.Chunks, "tokens", out.Tokens, "duration_ms", out.DurationMS)
 	return out, nil
@@ -1050,6 +1055,7 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 		if len(batch.Results) > 0 {
 			rt.retriever.Invalidate()
 			e.invalidateAnswerCache(ctx, projectID)
+			e.invalidateKnowledgeCompilation(ctx, rt)
 		}
 		slog.Info("chunk complete",
 			"documents", len(batch.Results),
@@ -1213,7 +1219,7 @@ func (e *Engine) answerCacheKey(projectID, query string, res *retrieval.Result) 
 }
 
 func (e *Engine) answerForResult(ctx context.Context, projectID, query string, res *retrieval.Result) (*llm.Answer, error) {
-	if res == nil || len(res.Hits) == 0 {
+	if res == nil || (len(res.Hits) == 0 && len(res.Summaries) == 0) {
 		return nil, errors.New("rag: no relevant chunks found")
 	}
 	if err := e.chat.Available(); err != nil {
@@ -1239,7 +1245,7 @@ func (e *Engine) answerForResult(ctx context.Context, projectID, query string, r
 // StreamAnswer generates an answer for a previously retrieved result, invoking
 // onDelta for each streamed token. Cached answers are delivered as one delta.
 func (e *Engine) StreamAnswer(ctx context.Context, projectID, query string, res *retrieval.Result, onDelta func(string) error) (*llm.Answer, error) {
-	if res == nil || len(res.Hits) == 0 {
+	if res == nil || (len(res.Hits) == 0 && len(res.Summaries) == 0) {
 		return nil, errors.New("rag: no relevant chunks found")
 	}
 	if err := e.chat.Available(); err != nil {
@@ -1484,6 +1490,7 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string, projectID ...
 	}
 	rt.retriever.Invalidate()
 	e.invalidateAnswerCache(ctx, id)
+	e.invalidateKnowledgeCompilation(ctx, rt)
 	return nil
 }
 

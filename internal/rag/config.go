@@ -16,15 +16,16 @@ import (
 // sections in the same file are loaded separately by parser.Load; unknown keys
 // are ignored here.
 type Config struct {
-	Server    ServerConfig    `yaml:"server" json:"server"`
-	Storage   StorageConfig   `yaml:"storage" json:"storage"`
-	Graph     GraphConfig     `yaml:"graph" json:"graph"`
-	Embedding EmbeddingConfig `yaml:"embedding" json:"embedding"`
-	Chunking  ChunkingConfig  `yaml:"chunking" json:"chunking"`
-	Retrieval RetrievalConfig `yaml:"retrieval" json:"retrieval"`
-	Rerank    RerankConfig    `yaml:"rerank" json:"rerank"`
-	LLM       LLMConfig       `yaml:"llm" json:"llm"`
-	Ingest    IngestConfig    `yaml:"ingest" json:"ingest"`
+	Server      ServerConfig      `yaml:"server" json:"server"`
+	Storage     StorageConfig     `yaml:"storage" json:"storage"`
+	Graph       GraphConfig       `yaml:"graph" json:"graph"`
+	Embedding   EmbeddingConfig   `yaml:"embedding" json:"embedding"`
+	Chunking    ChunkingConfig    `yaml:"chunking" json:"chunking"`
+	Retrieval   RetrievalConfig   `yaml:"retrieval" json:"retrieval"`
+	Compilation CompilationConfig `yaml:"compilation" json:"compilation"`
+	Rerank      RerankConfig      `yaml:"rerank" json:"rerank"`
+	LLM         LLMConfig         `yaml:"llm" json:"llm"`
+	Ingest      IngestConfig      `yaml:"ingest" json:"ingest"`
 }
 
 // ServerConfig configures the Gin HTTP server.
@@ -112,6 +113,17 @@ type RetrievalConfig struct {
 	VectorWeight  float64 `yaml:"vector_weight" json:"vector_weight"`
 	KeywordWeight float64 `yaml:"keyword_weight" json:"keyword_weight"`
 	TokenBudget   int     `yaml:"token_budget" json:"token_budget"`
+	SummaryTopK   int     `yaml:"summary_top_k" json:"summary_top_k"`
+}
+
+// CompilationConfig tunes dataset-level knowledge compilation (community
+// summaries and hierarchical summary tree).
+type CompilationConfig struct {
+	// TreeFanout is the target maximum number of child nodes merged into one
+	// summary tree parent.
+	TreeFanout int `yaml:"tree_fanout" json:"tree_fanout"`
+	// MaxLevels caps summary tree depth / hierarchical community levels.
+	MaxLevels int `yaml:"max_levels" json:"max_levels"`
 }
 
 // RerankConfig configures an optional HTTP cross-encoder reranker.
@@ -225,6 +237,11 @@ func DefaultConfig() Config {
 			VectorWeight:  0.6,
 			KeywordWeight: 0.4,
 			TokenBudget:   4000,
+			SummaryTopK:   6,
+		},
+		Compilation: CompilationConfig{
+			TreeFanout: 8,
+			MaxLevels:  4,
 		},
 		Rerank: RerankConfig{
 			TimeoutSeconds: 30,
@@ -395,7 +412,7 @@ func (c *Config) Normalize() {
 		c.Retrieval.DefaultMode = "keyword"
 	}
 	switch c.Retrieval.DefaultMode {
-	case "auto", "keyword", "vector", "hybrid", "graph":
+	case "auto", "keyword", "vector", "hybrid", "graph", "global":
 	default:
 		c.Retrieval.DefaultMode = d.Retrieval.DefaultMode
 	}
@@ -420,6 +437,15 @@ func (c *Config) Normalize() {
 	}
 	if c.Retrieval.TokenBudget <= 0 {
 		c.Retrieval.TokenBudget = d.Retrieval.TokenBudget
+	}
+	if c.Retrieval.SummaryTopK <= 0 {
+		c.Retrieval.SummaryTopK = d.Retrieval.SummaryTopK
+	}
+	if c.Compilation.TreeFanout <= 0 {
+		c.Compilation.TreeFanout = d.Compilation.TreeFanout
+	}
+	if c.Compilation.MaxLevels <= 0 {
+		c.Compilation.MaxLevels = d.Compilation.MaxLevels
 	}
 
 	if strings.TrimSpace(c.LLM.BaseURL) == "" {

@@ -326,6 +326,37 @@ export interface QueryKeywords {
   high_level?: string[];
 }
 
+export interface SummaryHit {
+  summary_id: string;
+  kind: "community" | "tree" | string;
+  level: number;
+  title: string;
+  summary: string;
+  score: number;
+  source_ids?: string[];
+  file_paths?: string[];
+}
+
+export interface CompilationMeta {
+  project_id?: string;
+  compiled_at: number;
+  chunk_count: number;
+  document_count: number;
+  entity_count: number;
+  relation_count: number;
+  community_count: number;
+  tree_node_count: number;
+  tree_levels: number;
+  fingerprint: string;
+  llm_used: boolean;
+}
+
+export interface CompilationResult {
+  meta: CompilationMeta;
+  communities: SummaryHit[];
+  tree: SummaryHit[];
+}
+
 export interface RetrieveResult {
   query: string;
   mode: string;
@@ -333,6 +364,7 @@ export interface RetrieveResult {
   mode_reason?: string;
   hits: SearchHit[];
   graph_context?: GraphContext;
+  summaries?: SummaryHit[];
   query_keywords?: QueryKeywords;
   context: string;
   tokens: number;

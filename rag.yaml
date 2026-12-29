@@ -131,6 +131,15 @@ retrieval:
   vector_weight: 0.6
   keyword_weight: 0.4
   token_budget: 4000
+  summary_top_k: 6
+
+compilation:
+  # Dataset-level knowledge compilation: hierarchical graph community
+  # summaries + RAPTOR-style summary tree over chunks. Compiled lazily on the
+  # first `global` retrieval (or POST /api/knowledge/compile) and invalidated
+  # whenever documents are ingested/deleted.
+  tree_fanout: 8
+  max_levels: 4
 
 rerank:
   # Optional HTTP cross-encoder reranker (e.g. Jina/Cohere/vLLM rerank

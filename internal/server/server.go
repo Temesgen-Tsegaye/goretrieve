@@ -57,6 +57,23 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			c.JSON(http.StatusOK, view)
 		})
 
+		api.GET("/knowledge/summaries", func(c *gin.Context) {
+			res, err := engine.KnowledgeSummaries(c.Request.Context(), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+		api.POST("/knowledge/compile", func(c *gin.Context) {
+			res, err := engine.CompileKnowledge(c.Request.Context(), requestProjectID(c))
+			if err != nil {
+				failLookup(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, res)
+		})
+
 		api.GET("/parser/routing", func(c *gin.Context) {
 			rc, engines, err := engine.ParserRouting(c.Request.Context(), requestProjectID(c))
 			if err != nil {
@@ -463,6 +480,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				"mode_reason":    res.ModeReason,
 				"hits":           res.Hits,
 				"graph_context":  res.GraphContext,
+				"summaries":      res.Summaries,
 				"query_keywords": res.QueryKeywords,
 				"context":        res.Context,
 				"tokens":         res.Tokens,
@@ -471,7 +489,7 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 			if err := send("meta", meta); err != nil {
 				return
 			}
-			if len(res.Hits) == 0 {
+			if len(res.Hits) == 0 && len(res.Summaries) == 0 {
 				_ = send("error", gin.H{"error": "rag: no relevant chunks found"})
 				return
 			}
@@ -506,6 +524,9 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				"requested_mode": res.RequestedMode,
 				"mode_reason":    res.ModeReason,
 				"hits":           res.Hits,
+				"graph_context":  res.GraphContext,
+				"summaries":      res.Summaries,
+				"query_keywords": res.QueryKeywords,
 				"context":        res.Context,
 				"tokens":         res.Tokens,
 				"took_ms":        res.TookMS,
@@ -650,9 +671,9 @@ func bindQuery(c *gin.Context) (queryRequest, retrieval.Options, error) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	switch mode {
-	case "", "auto", "keyword", "naive", "vector", "hybrid", "graph":
+	case "", "auto", "keyword", "naive", "vector", "hybrid", "graph", "global":
 	default:
-		return req, retrieval.Options{}, errors.New("mode must be auto, hybrid, keyword, vector or graph")
+		return req, retrieval.Options{}, errors.New("mode must be auto, hybrid, keyword, vector, graph or global")
 	}
 	projectID := strings.TrimSpace(req.ProjectID)
 	if projectID == "" {

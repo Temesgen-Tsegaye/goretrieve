@@ -457,6 +457,9 @@ var projectKVNamespaces = []string{
 	chunking.NSRelationChunks,
 	chunking.NSEntitiesVDB,
 	chunking.NSRelationsVDB,
+	chunking.NSCommunitySummaries,
+	chunking.NSSummaryTree,
+	chunking.NSCompilationMeta,
 	parserRoutingNamespace,
 	nsIngestBatches,
 	nsIngestEntries,
@@ -467,6 +470,7 @@ var projectVectorNamespaces = []string{
 	chunking.NSChunksVDB,
 	chunking.NSEntitiesVDB,
 	chunking.NSRelationsVDB,
+	chunking.NSSummariesVDB,
 }
 
 // DeleteProject removes a project's metadata, namespaced KV/vector records,
@@ -602,9 +606,11 @@ func (e *Engine) runtimeFor(projectID string) (*projectRuntime, error) {
 			GraphMaxHops:     e.cfg.Graph.MaxHops,
 			GraphWeight:      e.cfg.Graph.Weight,
 			GraphTopK:        e.cfg.Graph.EntityTopK,
+			SummaryTopK:      e.cfg.Retrieval.SummaryTopK,
 			Planner:          newRetrievalModePlanner(e.keywordChat),
 			KeywordExtractor: e.keywordExtractor,
 			Reranker:         e.reranker,
+			SummaryRefresher: e,
 		}, e.graph),
 	}
 	if e.runtimes == nil {
