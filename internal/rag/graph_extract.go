@@ -2,6 +2,8 @@ package rag
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,15 +31,33 @@ Rules:
 - Do not invent facts or entities not present in the text.
 - If nothing can be extracted, return {"entities":[],"relationships":[]}.`
 
+const graphGleaningSystemPrompt = `You are a precise GraphRAG information extraction engine performing a gleaning pass.
+A previous pass already extracted some entities and relationships from the text. Find ONLY additional entities and relationships that were missed.
+Return ONLY a JSON object with this exact shape:
+{
+  "entities": [{"name": "Entity name", "type": "person|organization|location|concept|document|other", "description": "short description grounded in the text"}],
+  "relationships": [{"source": "Entity name", "target": "Entity name", "description": "how they are related", "keywords": ["keyword"], "weight": 1.0}]
+}
+Rules:
+- Do not repeat entities or relationships that are already listed.
+- Only include facts explicitly supported by the text.
+- If nothing new can be extracted, return {"entities":[],"relationships":[]}.`
+
 type graphExtractor struct {
-	chat      *llm.Client
-	mode      string
-	maxChunks int
-	workers   int
+	chat            *llm.Client
+	mode            string
+	maxChunks       int
+	workers         int
+	gleanings       int
+	summaryLanguage string
+	entityTypes     []string
+	mergeSummary    bool
+	cache           chunking.KVStore
+	cacheEnabled    bool
 }
 
-func newGraphExtractor(chat *llm.Client, mode string, maxChunks, workers int) chunking.GraphExtractor {
-	mode = strings.ToLower(strings.TrimSpace(mode))
+func newGraphExtractor(chat *llm.Client, cache chunking.KVStore, cacheEnabled bool, cfg GraphConfig) chunking.GraphExtractor {
+	mode := strings.ToLower(strings.TrimSpace(cfg.Extraction))
 	switch mode {
 	case "", "auto":
 		mode = "auto"
@@ -47,13 +67,87 @@ func newGraphExtractor(chat *llm.Client, mode string, maxChunks, workers int) ch
 	default:
 		mode = "auto"
 	}
-	if maxChunks <= 0 {
-		maxChunks = 32
+	maxChunks := cfg.MaxChunksPerDoc
+	if maxChunks < 0 {
+		maxChunks = 0
 	}
+	workers := cfg.ExtractionWorkers
 	if workers <= 0 {
 		workers = 4
 	}
-	return &graphExtractor{chat: chat, mode: mode, maxChunks: maxChunks, workers: workers}
+	gleanings := cfg.MaxGleanings
+	if gleanings < 0 {
+		gleanings = 0
+	}
+	return &graphExtractor{
+		chat:            chat,
+		mode:            mode,
+		maxChunks:       maxChunks,
+		workers:         workers,
+		gleanings:       gleanings,
+		summaryLanguage: strings.TrimSpace(cfg.SummaryLanguage),
+		entityTypes:     cleanKeywords(cfg.EntityTypes),
+		mergeSummary:    cfg.MergeSummary,
+		cache:           cache,
+		cacheEnabled:    cacheEnabled && cache != nil,
+	}
+}
+
+func (g *graphExtractor) systemPrompt() string {
+	p := graphExtractionSystemPrompt
+	if len(g.entityTypes) > 0 {
+		p += "\n- Allowed entity types: " + strings.Join(g.entityTypes, ", ") + ". Use only these types."
+	}
+	if g.summaryLanguage != "" {
+		p += "\n- Write all entity and relationship descriptions in " + g.summaryLanguage + "."
+	}
+	return p
+}
+
+func (g *graphExtractor) gleaningSystemPrompt() string {
+	p := graphGleaningSystemPrompt
+	if len(g.entityTypes) > 0 {
+		p += "\n- Allowed entity types: " + strings.Join(g.entityTypes, ", ") + ". Use only these types."
+	}
+	if g.summaryLanguage != "" {
+		p += "\n- Write all entity and relationship descriptions in " + g.summaryLanguage + "."
+	}
+	return p
+}
+
+func (g *graphExtractor) cacheKey(projectID, role, system, user string) string {
+	model := ""
+	if g.chat != nil {
+		model = g.chat.Model()
+	}
+	sum := sha256.Sum256([]byte(model + "\x00" + role + "\x00" + system + "\x00" + user))
+	return "llm:" + projectID + ":" + role + ":" + hex.EncodeToString(sum[:])
+}
+
+func (g *graphExtractor) completeCached(ctx context.Context, projectID, role, system, user string) (string, error) {
+	if g.cacheEnabled && g.cache != nil {
+		key := g.cacheKey(projectID, role, system, user)
+		if raw, ok, err := g.cache.Get(ctx, chunking.NSLLMCache, key); err == nil && ok {
+			var cached string
+			if json.Unmarshal(raw, &cached) == nil && strings.TrimSpace(cached) != "" {
+				return cached, nil
+			}
+			if strings.TrimSpace(string(raw)) != "" {
+				return string(raw), nil
+			}
+		}
+		reply, err := g.chat.Complete(ctx, system, user)
+		if err != nil {
+			return "", err
+		}
+		if data, merr := json.Marshal(reply); merr == nil {
+			if err := g.cache.Upsert(ctx, chunking.NSLLMCache, map[string][]byte{key: data}); err == nil {
+				_ = g.cache.Flush(ctx, chunking.NSLLMCache)
+			}
+		}
+		return reply, nil
+	}
+	return g.chat.Complete(ctx, system, user)
 }
 
 // sampleChunkIDs keeps an evenly distributed subset (including first and last
@@ -95,7 +189,7 @@ func (g *graphExtractor) Extract(ctx context.Context, doc chunking.FullDoc, chun
 		}
 	}
 	ids = nonEmpty
-	if len(ids) > g.maxChunks {
+	if g.maxChunks > 0 && len(ids) > g.maxChunks {
 		slog.Warn("graph extraction sampling chunks for large document",
 			"file", doc.FilePath,
 			"chunks", len(ids),
@@ -123,6 +217,7 @@ func (g *graphExtractor) Extract(ctx context.Context, doc chunking.FullDoc, chun
 		"chunks_selected", len(ids),
 		"mode", g.mode,
 		"llm", useLLM,
+		"gleanings", g.gleanings,
 		"workers", workers,
 	)
 	entities := make([][]chunking.Entity, len(ids))
@@ -205,6 +300,23 @@ func (g *graphExtractor) extractOne(ctx context.Context, doc chunking.FullDoc, c
 		}
 		slog.Warn("graph LLM extraction failed; falling back to heuristic", "file", doc.FilePath, "chunk_id", ch.ChunkID, "error", err)
 		es, rs = extractGraphHeuristic(doc, ch)
+		return es, rs, nil
+	}
+	if g.gleanings > 0 {
+		for pass := 0; pass < g.gleanings; pass++ {
+			addE, addR, gerr := g.gleanLLM(ctx, doc, ch, es, rs)
+			if gerr != nil {
+				if g.mode == "llm" {
+					return nil, nil, gerr
+				}
+				slog.Warn("graph gleaning pass failed; keeping first pass", "file", doc.FilePath, "chunk_id", ch.ChunkID, "pass", pass+1, "error", gerr)
+				break
+			}
+			if len(addE) == 0 && len(addR) == 0 {
+				break
+			}
+			es, rs = mergeChunkExtraction(es, rs, addE, addR)
+		}
 	}
 	return es, rs, nil
 }
@@ -233,7 +345,7 @@ type llmGraphResponse struct {
 func (g *graphExtractor) extractLLM(ctx context.Context, doc chunking.FullDoc, ch chunking.Chunk) ([]chunking.Entity, []chunking.Relation, error) {
 	content := truncateGraphRunes(ch.Content, 6000)
 	prompt := fmt.Sprintf("File: %s\nChunk: %s\n\nText:\n%s", doc.FilePath, ch.ChunkID, content)
-	raw, err := g.chat.Complete(ctx, graphExtractionSystemPrompt, prompt)
+	raw, err := g.completeCached(ctx, doc.ProjectID, "extract", g.systemPrompt(), prompt)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -241,6 +353,38 @@ func (g *graphExtractor) extractLLM(ctx context.Context, doc chunking.FullDoc, c
 	if err != nil {
 		return nil, nil, err
 	}
+	es, rs := g.convertGraphResponse(parsed, doc, ch)
+	return es, rs, nil
+}
+
+func (g *graphExtractor) gleanLLM(ctx context.Context, doc chunking.FullDoc, ch chunking.Chunk, existingE []chunking.Entity, existingR []chunking.Relation) ([]chunking.Entity, []chunking.Relation, error) {
+	content := truncateGraphRunes(ch.Content, 6000)
+	foundEntities := make([]string, 0, len(existingE))
+	for _, e := range existingE {
+		foundEntities = append(foundEntities, e.Name)
+	}
+	foundRelations := make([]map[string]string, 0, len(existingR))
+	for _, r := range existingR {
+		foundRelations = append(foundRelations, map[string]string{"source": r.Source, "target": r.Target})
+	}
+	foundJSON, _ := json.Marshal(map[string]any{
+		"entities":      foundEntities,
+		"relationships": foundRelations,
+	})
+	prompt := fmt.Sprintf("File: %s\nChunk: %s\n\nAlready extracted:\n%s\n\nText:\n%s", doc.FilePath, ch.ChunkID, string(foundJSON), content)
+	raw, err := g.completeCached(ctx, doc.ProjectID, fmt.Sprintf("glean-%d", len(existingE)+len(existingR)), g.gleaningSystemPrompt(), prompt)
+	if err != nil {
+		return nil, nil, err
+	}
+	parsed, err := parseGraphResponse(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	es, rs := g.convertGraphResponse(parsed, doc, ch)
+	return es, rs, nil
+}
+
+func (g *graphExtractor) convertGraphResponse(parsed llmGraphResponse, doc chunking.FullDoc, ch chunking.Chunk) ([]chunking.Entity, []chunking.Relation) {
 	rels := parsed.Relationships
 	if len(rels) == 0 {
 		rels = parsed.Relations
@@ -306,7 +450,155 @@ func (g *graphExtractor) extractLLM(ctx context.Context, doc chunking.FullDoc, c
 			FilePaths:   []string{doc.FilePath},
 		})
 	}
-	return entities, relations, nil
+	return entities, relations
+}
+
+func mergeChunkExtraction(baseE []chunking.Entity, baseR []chunking.Relation, addE []chunking.Entity, addR []chunking.Relation) ([]chunking.Entity, []chunking.Relation) {
+	entIndex := map[string]int{}
+	for i, e := range baseE {
+		entIndex[chunking.NormalizeGraphName(e.Name)] = i
+	}
+	for _, e := range addE {
+		key := chunking.NormalizeGraphName(e.Name)
+		if idx, ok := entIndex[key]; ok {
+			cur := &baseE[idx]
+			if cur.Type == "" {
+				cur.Type = e.Type
+			}
+			if e.Description != "" && !strings.Contains(cur.Description, e.Description) {
+				if cur.Description == "" {
+					cur.Description = e.Description
+				} else {
+					cur.Description += "\n" + e.Description
+				}
+			}
+			if !containsStringSlice(cur.SourceIDs, e.SourceIDs) {
+				cur.SourceIDs = mergeStringSlices(cur.SourceIDs, e.SourceIDs)
+			}
+			cur.FilePaths = mergeStringSlices(cur.FilePaths, e.FilePaths)
+			continue
+		}
+		entIndex[key] = len(baseE)
+		baseE = append(baseE, e)
+	}
+	relIndex := map[string]int{}
+	for i, r := range baseR {
+		relIndex[chunking.NormalizeGraphName(r.Source)+"\x00"+chunking.NormalizeGraphName(r.Target)] = i
+	}
+	for _, r := range addR {
+		key := chunking.NormalizeGraphName(r.Source) + "\x00" + chunking.NormalizeGraphName(r.Target)
+		if idx, ok := relIndex[key]; ok {
+			cur := &baseR[idx]
+			if r.Description != "" && !strings.Contains(cur.Description, r.Description) {
+				if cur.Description == "" {
+					cur.Description = r.Description
+				} else {
+					cur.Description += "\n" + r.Description
+				}
+			}
+			cur.Keywords = appendUniqueStrings(cur.Keywords, r.Keywords...)
+			cur.Keywords = cleanKeywords(cur.Keywords)
+			if r.Weight > cur.Weight {
+				cur.Weight = r.Weight
+			}
+			cur.FilePaths = mergeStringSlices(cur.FilePaths, r.FilePaths)
+			continue
+		}
+		relIndex[key] = len(baseR)
+		baseR = append(baseR, r)
+	}
+	return baseE, baseR
+}
+
+func containsStringSlice(haystack, needles []string) bool {
+	if len(needles) == 0 {
+		return true
+	}
+	for _, want := range needles {
+		found := false
+		for _, got := range haystack {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func mergeStringSlices(a, b []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, v := range list {
+			v = strings.TrimSpace(v)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func appendUniqueStrings(base []string, extra ...string) []string {
+	return mergeStringSlices(base, extra)
+}
+
+// SummarizeEntity implements chunking.GraphSummarizer with the extraction
+// LLM role.
+func (g *graphExtractor) SummarizeEntity(ctx context.Context, name string, descriptions []string) (string, error) {
+	if g == nil || !g.mergeSummary || g.chat == nil || g.chat.Available() != nil {
+		return "", errors.New("graph summarizer unavailable")
+	}
+	system := "You merge multiple GraphRAG descriptions of the same entity into one concise, factual description. Preserve distinct facts, do not invent details, and return only the merged description text."
+	if g.summaryLanguage != "" {
+		system += " Write the merged description in " + g.summaryLanguage + "."
+	}
+	var b strings.Builder
+	b.WriteString("Entity: " + name + "\nDescriptions:\n")
+	for _, d := range descriptions {
+		b.WriteString("- " + d + "\n")
+	}
+	out, err := g.completeCached(ctx, "", "merge-entity", system, b.String())
+	if err != nil {
+		return "", err
+	}
+	out = truncateGraphRunes(strings.TrimSpace(out), 1200)
+	if out == "" {
+		return "", errors.New("graph summarizer returned an empty summary")
+	}
+	return out, nil
+}
+
+// SummarizeRelation implements chunking.GraphSummarizer with the extraction
+// LLM role.
+func (g *graphExtractor) SummarizeRelation(ctx context.Context, source, target string, descriptions []string) (string, error) {
+	if g == nil || !g.mergeSummary || g.chat == nil || g.chat.Available() != nil {
+		return "", errors.New("graph summarizer unavailable")
+	}
+	system := "You merge multiple GraphRAG descriptions of the same relationship into one concise, factual description. Preserve distinct facts, do not invent details, and return only the merged description text."
+	if g.summaryLanguage != "" {
+		system += " Write the merged description in " + g.summaryLanguage + "."
+	}
+	var b strings.Builder
+	b.WriteString("Relationship: " + source + " -> " + target + "\nDescriptions:\n")
+	for _, d := range descriptions {
+		b.WriteString("- " + d + "\n")
+	}
+	out, err := g.completeCached(ctx, "", "merge-relation", system, b.String())
+	if err != nil {
+		return "", err
+	}
+	out = truncateGraphRunes(strings.TrimSpace(out), 1200)
+	if out == "" {
+		return "", errors.New("graph summarizer returned an empty summary")
+	}
+	return out, nil
 }
 
 func parseGraphResponse(raw string) (llmGraphResponse, error) {

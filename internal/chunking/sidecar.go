@@ -16,13 +16,24 @@ type SidecarObject struct {
 	HeadingRaw       json.RawMessage `json:"heading"`
 	ParentHeadings   []string        `json:"parent_headings,omitempty"`
 	Level            int             `json:"level"`
+	Section          []string        `json:"section,omitempty"`
 	Format           string          `json:"format,omitempty"`
 	Content          string          `json:"content,omitempty"`
 	Caption          string          `json:"caption,omitempty"`
+	Path             string          `json:"path,omitempty"`
+	Src              string          `json:"src,omitempty"`
+	Page             int             `json:"page,omitempty"`
 	Footnotes        []string        `json:"footnotes,omitempty"`
 	LLMAnalyzeResult *AnalyzeResult  `json:"llm_analyze_result,omitempty"`
 	LLMCacheList     []string        `json:"llm_cache_list,omitempty"`
 	Extras           map[string]any  `json:"extras,omitempty"`
+}
+
+type modalityFile struct {
+	Path    string
+	Root    string
+	Wrapped bool
+	Extras  map[string]json.RawMessage
 }
 
 // HeadingRef converts the sidecar heading representation (string or object)
@@ -68,6 +79,8 @@ type Sidecar struct {
 	Tables     map[string]SidecarObject
 	Drawings   map[string]SidecarObject
 	Equations  map[string]SidecarObject
+
+	modalityFiles map[string]*modalityFile
 }
 
 type sidecarItemSide struct {
@@ -81,11 +94,12 @@ type sidecarItemSide struct {
 // the document instead of silently dropping content.
 func ReadSidecar(blocksPath string) (*Sidecar, error) {
 	s := &Sidecar{
-		BlocksPath: blocksPath,
-		ParsedDir:  filepath.Dir(blocksPath),
-		Tables:     map[string]SidecarObject{},
-		Drawings:   map[string]SidecarObject{},
-		Equations:  map[string]SidecarObject{},
+		BlocksPath:    blocksPath,
+		ParsedDir:     filepath.Dir(blocksPath),
+		Tables:        map[string]SidecarObject{},
+		Drawings:      map[string]SidecarObject{},
+		Equations:     map[string]SidecarObject{},
+		modalityFiles: map[string]*modalityFile{},
 	}
 	if err := s.readBlocks(); err != nil {
 		return nil, err
@@ -158,13 +172,19 @@ func (s *Sidecar) readModalities() error {
 	base := strings.TrimSuffix(s.BlocksPath, ".blocks.jsonl")
 	type modality struct {
 		ext  string
-		sel  func(p string) (map[string]SidecarObject, error)
+		sel  func(p string) (map[string]SidecarObject, *modalityFile, error)
 		dest *map[string]SidecarObject
 	}
 	mods := []modality{
-		{".tables.json", func(p string) (map[string]SidecarObject, error) { return readObjectContainer(p, "tables") }, &s.Tables},
-		{".drawings.json", func(p string) (map[string]SidecarObject, error) { return readObjectContainer(p, "drawings") }, &s.Drawings},
-		{".equations.json", func(p string) (map[string]SidecarObject, error) { return readObjectContainer(p, "equations") }, &s.Equations},
+		{".tables.json", func(p string) (map[string]SidecarObject, *modalityFile, error) {
+			return readObjectContainer(p, "tables")
+		}, &s.Tables},
+		{".drawings.json", func(p string) (map[string]SidecarObject, *modalityFile, error) {
+			return readObjectContainer(p, "drawings")
+		}, &s.Drawings},
+		{".equations.json", func(p string) (map[string]SidecarObject, *modalityFile, error) {
+			return readObjectContainer(p, "equations")
+		}, &s.Equations},
 	}
 	for _, m := range mods {
 		var candidates []string
@@ -183,26 +203,30 @@ func (s *Sidecar) readModalities() error {
 		if path == "" {
 			continue
 		}
-		items, err := m.sel(path)
+		items, mf, err := m.sel(path)
 		if err != nil {
 			return &BlocksSidecarCorruptError{Path: path, Err: err}
 		}
 		*m.dest = items
+		if s.modalityFiles == nil {
+			s.modalityFiles = map[string]*modalityFile{}
+		}
+		s.modalityFiles[mf.Root] = mf
 	}
 	return nil
 }
 
-func readObjectContainer(path, root string) (map[string]SidecarObject, error) {
+func readObjectContainer(path, root string) (map[string]SidecarObject, *modalityFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	rawItems, ok := top[root]
-	if !ok {
+	rawItems, wrapped := top[root]
+	if !wrapped {
 		// Be tolerant of a bare object container without the root wrapper.
 		rawItems = data
 	}
@@ -210,12 +234,19 @@ func readObjectContainer(path, root string) (map[string]SidecarObject, error) {
 	if err := json.Unmarshal(rawItems, &items); err != nil {
 		// A wrapper object has a "version" key; a bare container made of item
 		// objects does not. Returning the error keeps corrupt sidecars loud.
-		return nil, fmt.Errorf("parse %s items: %w", root, err)
+		return nil, nil, fmt.Errorf("parse %s items: %w", root, err)
 	}
-	// Some sidecar writers store heading metadata in the wrapper object; our
-	// SidecarObject already has HeadingRaw so unmarshal directly.
 	if items == nil {
 		items = map[string]SidecarObject{}
+	}
+	mf := &modalityFile{Path: path, Root: root, Wrapped: wrapped}
+	if wrapped {
+		mf.Extras = map[string]json.RawMessage{}
+		for k, v := range top {
+			if k != root {
+				mf.Extras[k] = v
+			}
+		}
 	}
 	for id, item := range items {
 		if item.ID == "" {
@@ -223,7 +254,51 @@ func readObjectContainer(path, root string) (map[string]SidecarObject, error) {
 			items[id] = item
 		}
 	}
-	return items, nil
+	return items, mf, nil
+}
+
+// SaveAnalysis persists llm_analyze_result updates back into the modality
+// sidecar files, preserving wrapper metadata such as "version".
+func (s *Sidecar) SaveAnalysis() error {
+	if s == nil || len(s.modalityFiles) == 0 {
+		return nil
+	}
+	for root, mf := range s.modalityFiles {
+		var items map[string]SidecarObject
+		switch root {
+		case "tables":
+			items = s.Tables
+		case "drawings":
+			items = s.Drawings
+		case "equations":
+			items = s.Equations
+		default:
+			continue
+		}
+		var out []byte
+		var err error
+		if mf.Wrapped {
+			top := map[string]json.RawMessage{}
+			for k, v := range mf.Extras {
+				top[k] = v
+			}
+			raw, merr := json.Marshal(items)
+			if merr != nil {
+				return merr
+			}
+			top[root] = raw
+			out, err = json.MarshalIndent(top, "", "  ")
+		} else {
+			out, err = json.MarshalIndent(items, "", "  ")
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(mf.Path, append(out, '\n'), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type blockRange struct {

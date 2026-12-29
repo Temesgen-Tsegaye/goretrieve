@@ -72,6 +72,12 @@ func TestEngineGraphRAGLifecycle(t *testing.T) {
 	if len(res.Hits) == 0 {
 		t.Fatalf("graph retrieval returned no hits: %+v", res)
 	}
+	if res.GraphContext == nil || len(res.GraphContext.Entities) == 0 {
+		t.Fatalf("graph retrieval missing graph context: %+v", res.GraphContext)
+	}
+	if !strings.Contains(res.Context, "Knowledge graph entities:") {
+		t.Fatalf("prompt context missing graph entity section:\n%s", res.Context)
+	}
 	// Graph retrieval works in hybrid mode too, adding graph provenance.
 	hybrid, err := eng.Retrieve(ctx, "annual leave roll over", retrieval.Options{Mode: retrieval.ModeHybrid, TopK: 5})
 	if err != nil {

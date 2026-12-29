@@ -60,6 +60,7 @@ export function SearchView() {
   const [config, setConfig] = useState<ConfigInfo | null>(null);
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [loading, setLoading] = useState(() => initialQuery !== "");
+  const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState(false);
 
@@ -78,15 +79,20 @@ export function SearchView() {
     };
   }, []);
 
-  const fetchSearchResults = useCallback(async (args: ExecuteArgs): Promise<RetrieveResult> => {
+  const buildPayload = useCallback((args: ExecuteArgs) => {
     const payload: { query: string; mode: string; top_k?: number; doc_id?: string } = {
       query: args.query.trim(),
       mode: args.mode,
     };
     if (args.topK > 0) payload.top_k = args.topK;
     if (args.docID) payload.doc_id = args.docID;
-    return args.answer ? api.answer(payload) : api.retrieve(payload);
+    return payload;
   }, []);
+
+  const fetchSearchResults = useCallback(
+    async (args: ExecuteArgs): Promise<RetrieveResult> => api.retrieve(buildPayload(args)),
+    [buildPayload],
+  );
 
   async function executeSearch(args: ExecuteArgs) {
     const q = args.query.trim();
@@ -97,6 +103,34 @@ export function SearchView() {
     setLoading(true);
     setError(null);
     setShowContext(false);
+    if (args.answer) {
+      setStreaming(true);
+      let accumulated = "";
+      try {
+        await api.streamAnswer(buildPayload(args), {
+          onMeta: (meta) => {
+            setResult({ ...meta, answer: "" });
+            setLoading(false);
+          },
+          onDelta: (text) => {
+            accumulated += text;
+            setResult((prev) => (prev ? { ...prev, answer: accumulated } : prev));
+          },
+          onDone: ({ answer, model }) => {
+            const finalAnswer = answer || accumulated;
+            setResult((prev) => (prev ? { ...prev, answer: finalAnswer, model } : prev));
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Answer failed";
+        setError(message);
+        setResult((prev) => (prev ? { ...prev, answer_error: message } : prev));
+      } finally {
+        setStreaming(false);
+        setLoading(false);
+      }
+      return;
+    }
     try {
       const res = await fetchSearchResults(args);
       setResult(res);
@@ -303,12 +337,16 @@ export function SearchView() {
                     <p className="text-[11px] text-zinc-500">
                       Grounded in the {result.hits.length} retrieved {result.hits.length === 1 ? "chunk" : "chunks"} below
                       {result.model ? ` · ${result.model}` : ""}
+                      {streaming ? " · streaming…" : ""}
                     </p>
                   </div>
                 </div>
                 <CopyButton text={result.answer} label="Copy answer" />
               </div>
-              <div className="whitespace-pre-wrap text-sm leading-7 text-zinc-100">{result.answer}</div>
+              <div className="whitespace-pre-wrap text-sm leading-7 text-zinc-100">
+                {result.answer}
+                {streaming ? <span className="ml-0.5 inline-block animate-pulse text-emerald-300">▍</span> : null}
+              </div>
             </section>
           ) : null}
 
@@ -324,6 +362,11 @@ export function SearchView() {
               {result.mode_reason ? (
                 <span className="chip max-w-md truncate" title={result.mode_reason}>
                   {result.mode_reason}
+                </span>
+              ) : null}
+              {result.graph_context && (result.graph_context.entities.length > 0 || result.graph_context.relations.length > 0) ? (
+                <span className="chip border-indigo-400/25 bg-indigo-400/10 text-indigo-200">
+                  {result.graph_context.entities.length} entities · {result.graph_context.relations.length} relations
                 </span>
               ) : null}
               <span className="chip">{formatNumber(result.hits.length)} hits</span>
@@ -437,6 +480,11 @@ function HitCard({ hit, index }: { hit: SearchHit; index: number }) {
               graph {hit.graph_score.toFixed(2)}
             </span>
           ) : null}
+          {hit.rerank_score ? (
+            <span className="chip border-amber-400/25 bg-amber-400/10 font-mono text-amber-200">
+              rerank {hit.rerank_score.toFixed(2)}
+            </span>
+          ) : null}
           <span className="chip border-emerald-400/20 bg-emerald-400/10 font-mono text-emerald-300">
             {hit.score.toFixed(3)}
           </span>
@@ -458,6 +506,17 @@ function HitCard({ hit, index }: { hit: SearchHit; index: number }) {
         <div className="mt-3 flex items-center gap-1.5 px-4 text-[11px] text-zinc-400 sm:px-5">
           <IconChevronRight className="h-3 w-3 shrink-0 text-emerald-400/70" />
           <span className="truncate">{trail}</span>
+        </div>
+      ) : null}
+
+      {hit.matched_entities && hit.matched_entities.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 px-4 text-[11px] text-zinc-500 sm:px-5">
+          <span>Matched entities:</span>
+          {hit.matched_entities.slice(0, 6).map((name) => (
+            <span key={name} className="chip border-indigo-400/20 bg-indigo-400/[0.06] text-indigo-200">
+              {name}
+            </span>
+          ))}
         </div>
       ) : null}
 

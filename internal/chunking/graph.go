@@ -33,11 +33,37 @@ type GraphExtractor interface {
 	Extract(ctx context.Context, doc FullDoc, chunks map[string]Chunk) ([]Entity, []Relation, error)
 }
 
+// GraphSummarizer condenses multiple descriptions of the same entity or
+// relation into one coherent summary. LightRAG calls an LLM during the merge
+// phase; deterministic concatenation is used when no summarizer is configured
+// or the call fails.
+type GraphSummarizer interface {
+	SummarizeEntity(ctx context.Context, name string, descriptions []string) (string, error)
+	SummarizeRelation(ctx context.Context, source, target string, descriptions []string) (string, error)
+}
+
+// ChunkExtractionRecord is the cached per-chunk extraction result. It is
+// persisted in the llm_response_cache namespace so deletion can rebuild
+// affected graph descriptions from the remaining chunks without re-calling
+// the LLM for the whole corpus.
+type ChunkExtractionRecord struct {
+	DocID     string     `json:"doc_id"`
+	ChunkID   string     `json:"chunk_id"`
+	FilePath  string     `json:"file_path,omitempty"`
+	Entities  []Entity   `json:"entities,omitempty"`
+	Relations []Relation `json:"relations,omitempty"`
+}
+
 // GraphStore is the graph database abstraction used by the chunking pipeline
 // and graph-aware retrieval. Implementations include Neo4j and an in-memory
 // store for tests/local development.
 type GraphStore interface {
 	UpsertGraph(ctx context.Context, projectID string, entities []Entity, relations []Relation) error
+	// PutGraph writes entities/relations with authoritative descriptions while
+	// unioning provenance (source ids and file paths). Callers that merge
+	// contributions from multiple documents use PutGraph after summarizing;
+	// UpsertGraph keeps its historical append/merge semantics.
+	PutGraph(ctx context.Context, projectID string, entities []Entity, relations []Relation) error
 	GetEntities(ctx context.Context, projectID string, names []string) ([]Entity, error)
 	ListEntities(ctx context.Context, projectID string) ([]Entity, error)
 	ListRelations(ctx context.Context, projectID string) ([]Relation, error)
@@ -230,6 +256,93 @@ func (s *MemoryGraphStore) UpsertGraph(ctx context.Context, projectID string, en
 			continue
 		}
 		mergeRelations(cur, in)
+	}
+	return nil
+}
+
+// PutGraph implements GraphStore with authoritative description replacement
+// and additive provenance.
+func (s *MemoryGraphStore) PutGraph(ctx context.Context, projectID string, entities []Entity, relations []Relation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(entities) == 0 && len(relations) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.projectLocked(projectID)
+
+	ensureEndpoint := func(name string, sourceIDs, filePaths []string) {
+		key := NormalizeGraphName(name)
+		if key == "" {
+			return
+		}
+		cur, ok := g.entities[key]
+		if !ok {
+			g.entities[key] = &Entity{
+				Name:      strings.TrimSpace(name),
+				SourceIDs: mergeUniqueStrings(sourceIDs, nil, true),
+				FilePaths: mergeUniqueStrings(filePaths, nil, true),
+			}
+			return
+		}
+		cur.SourceIDs = mergeUniqueStrings(cur.SourceIDs, sourceIDs, true)
+		cur.FilePaths = mergeUniqueStrings(cur.FilePaths, filePaths, true)
+	}
+
+	for _, in := range entities {
+		name := strings.TrimSpace(in.Name)
+		key := NormalizeGraphName(name)
+		if key == "" {
+			continue
+		}
+		in.Name = name
+		cur, ok := g.entities[key]
+		if !ok {
+			cp := cloneEntity(in)
+			cp.SourceIDs = mergeUniqueStrings(cp.SourceIDs, nil, true)
+			cp.FilePaths = mergeUniqueStrings(cp.FilePaths, nil, true)
+			g.entities[key] = &cp
+			continue
+		}
+		if cur.Name == "" {
+			cur.Name = name
+		}
+		if strings.TrimSpace(in.Type) != "" {
+			cur.Type = strings.TrimSpace(in.Type)
+		}
+		cur.Description = strings.TrimSpace(in.Description)
+		cur.SourceIDs = mergeUniqueStrings(cur.SourceIDs, in.SourceIDs, true)
+		cur.FilePaths = mergeUniqueStrings(cur.FilePaths, in.FilePaths, true)
+	}
+
+	for _, in := range relations {
+		src := strings.TrimSpace(in.Source)
+		dst := strings.TrimSpace(in.Target)
+		srcKey := NormalizeGraphName(src)
+		dstKey := NormalizeGraphName(dst)
+		if srcKey == "" || dstKey == "" || srcKey == dstKey {
+			continue
+		}
+		ensureEndpoint(src, in.SourceIDs, in.FilePaths)
+		ensureEndpoint(dst, in.SourceIDs, in.FilePaths)
+		key := srcKey + "\x00" + dstKey
+		in.Source = src
+		in.Target = dst
+		cur, ok := g.relations[key]
+		if !ok {
+			cp := cloneRelation(in)
+			cp.SourceIDs = mergeUniqueStrings(cp.SourceIDs, nil, true)
+			cp.FilePaths = mergeUniqueStrings(cp.FilePaths, nil, true)
+			g.relations[key] = &cp
+			continue
+		}
+		cur.Description = strings.TrimSpace(in.Description)
+		cur.Keywords = mergeUniqueStrings(nil, in.Keywords, false)
+		cur.Weight = in.Weight
+		cur.SourceIDs = mergeUniqueStrings(cur.SourceIDs, in.SourceIDs, true)
+		cur.FilePaths = mergeUniqueStrings(cur.FilePaths, in.FilePaths, true)
 	}
 	return nil
 }

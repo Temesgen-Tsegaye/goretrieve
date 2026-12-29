@@ -61,8 +61,13 @@ export interface ConfigInfo {
   embedding_model: string;
   embedding_dimension: number;
   llm_model: string;
+  llm_role_models?: Record<string, string>;
   llm_available: boolean;
   llm_error?: string;
+  llm_cache_enabled?: boolean;
+  rerank_enabled?: boolean;
+  rerank_model?: string;
+  multimodal_enabled?: boolean;
   default_strategy: string;
   chunk_token_size: number;
   chunk_overlap_token_size: number;
@@ -285,11 +290,40 @@ export interface SearchHit {
   vector_score: number;
   keyword_score: number;
   graph_score?: number;
+  rerank_score?: number;
   matched_entities?: string[];
   tokens: number;
   order: number;
   heading?: HeadingRef;
   sidecar?: SidecarRef;
+}
+
+export interface GraphContextEntity {
+  name: string;
+  entity_type?: string;
+  description?: string;
+  source_ids?: string[];
+  file_paths?: string[];
+}
+
+export interface GraphContextRelation {
+  source: string;
+  target: string;
+  description?: string;
+  keywords?: string[];
+  weight?: number;
+  source_ids?: string[];
+  file_paths?: string[];
+}
+
+export interface GraphContext {
+  entities: GraphContextEntity[];
+  relations: GraphContextRelation[];
+}
+
+export interface QueryKeywords {
+  low_level?: string[];
+  high_level?: string[];
 }
 
 export interface RetrieveResult {
@@ -298,6 +332,8 @@ export interface RetrieveResult {
   requested_mode?: string;
   mode_reason?: string;
   hits: SearchHit[];
+  graph_context?: GraphContext;
+  query_keywords?: QueryKeywords;
   context: string;
   tokens: number;
   took_ms: number;
@@ -450,7 +486,113 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  streamAnswer: streamAnswer,
 };
+
+export interface StreamAnswerHandlers {
+  onMeta?: (result: RetrieveResult) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (answer: { answer: string; model?: string }) => void;
+}
+
+async function streamAnswer(payload: QueryPayload, handlers: StreamAnswerHandlers): Promise<void> {
+  const headers = new Headers();
+  headers.set("Content-Type", "application/json");
+  const projectId = getActiveProjectId();
+  if (projectId) headers.set("X-Project-ID", projectId);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/answer/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      `Cannot reach the goretrieve API${API_BASE ? ` at ${API_BASE}` : ""}. Make sure the Gin server is running (rag serve).`,
+      0,
+    );
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let message = `Request failed with status ${res.status}`;
+    try {
+      const data = JSON.parse(text) as { error?: string };
+      if (data?.error) message = data.error;
+    } catch {
+      if (text.trim()) message = text.trim().slice(0, 300);
+    }
+    throw new ApiError(message, res.status);
+  }
+  if (!res.body) {
+    throw new ApiError("Streaming answer is not supported by this server", 0);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let streamError: string | null = null;
+  let done = false;
+
+  const dispatch = (block: string) => {
+    if (!block.trim()) return;
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of block.split("\n")) {
+      const line = rawLine.trimEnd();
+      if (line.startsWith("event:")) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    let data: unknown;
+    try {
+      data = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    if (event === "meta") {
+      handlers.onMeta?.(data as RetrieveResult);
+    } else if (event === "delta") {
+      handlers.onDelta?.((data as { text?: string }).text ?? "");
+    } else if (event === "done") {
+      const payloadObj = data as { answer?: string; model?: string };
+      handlers.onDone?.({ answer: payloadObj.answer ?? "", model: payloadObj.model });
+      done = true;
+    } else if (event === "error") {
+      streamError = (data as { error?: string }).error ?? "Answer stream failed";
+    }
+  };
+
+  try {
+    while (!done) {
+      const { value, done: readerDone } = await reader.read();
+      if (readerDone) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let sep = buffer.indexOf("\n\n");
+      while (sep >= 0) {
+        const block = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        dispatch(block);
+        if (done || streamError) break;
+        sep = buffer.indexOf("\n\n");
+      }
+      if (streamError) break;
+    }
+    if (!done && buffer.trim()) dispatch(buffer.replace(/\r\n/g, "\n"));
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // stream already closed
+    }
+  }
+  if (streamError) {
+    throw new ApiError(streamError, 500);
+  }
+}
 
 function fileForm(file: File, fields: Record<string, string>, extra?: Record<string, string>): FormData {
   const form = new FormData();

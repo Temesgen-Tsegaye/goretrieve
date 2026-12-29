@@ -2,6 +2,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -425,6 +426,68 @@ func New(engine *rag.Engine, cfg rag.Config, version string) *gin.Engine {
 				return
 			}
 			c.JSON(http.StatusOK, res)
+		})
+		api.POST("/answer/stream", func(c *gin.Context) {
+			req, opts, err := bindQuery(c)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			res, err := engine.Retrieve(c.Request.Context(), req.Query, opts)
+			if err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			c.Writer.Header().Set("Content-Type", "text/event-stream")
+			c.Writer.Header().Set("Cache-Control", "no-cache")
+			c.Writer.Header().Set("Connection", "keep-alive")
+			c.Writer.Header().Set("X-Accel-Buffering", "no")
+			flusher, _ := c.Writer.(http.Flusher)
+			send := func(event string, payload any) error {
+				data, merr := json.Marshal(payload)
+				if merr != nil {
+					return merr
+				}
+				if _, werr := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data); werr != nil {
+					return werr
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return nil
+			}
+			meta := gin.H{
+				"query":          res.Query,
+				"mode":           res.Mode,
+				"requested_mode": res.RequestedMode,
+				"mode_reason":    res.ModeReason,
+				"hits":           res.Hits,
+				"graph_context":  res.GraphContext,
+				"query_keywords": res.QueryKeywords,
+				"context":        res.Context,
+				"tokens":         res.Tokens,
+				"took_ms":        res.TookMS,
+			}
+			if err := send("meta", meta); err != nil {
+				return
+			}
+			if len(res.Hits) == 0 {
+				_ = send("error", gin.H{"error": "rag: no relevant chunks found"})
+				return
+			}
+			projectID := opts.ProjectID
+			if strings.TrimSpace(projectID) == "" {
+				projectID = requestProjectID(c)
+			}
+			ans, aerr := engine.StreamAnswer(c.Request.Context(), projectID, req.Query, res, func(delta string) error {
+				return send("delta", gin.H{"text": delta})
+			})
+			if aerr != nil {
+				slog.Warn("streaming answer failed", "mode", res.Mode, "error", aerr)
+				_ = send("error", gin.H{"error": aerr.Error()})
+				return
+			}
+			_ = send("done", gin.H{"answer": ans.Answer, "model": ans.Model})
 		})
 		api.POST("/answer", func(c *gin.Context) {
 			req, opts, err := bindQuery(c)

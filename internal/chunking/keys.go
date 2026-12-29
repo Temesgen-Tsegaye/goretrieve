@@ -57,6 +57,9 @@ func BuildChunkMap(ordered []Chunk, docID, filePath string, tok Tokenizer) map[s
 			}
 			key = computeChunkHash(fmt.Sprintf("%s:%d:%s:%d", docID, c.ChunkOrderIndex, c.Content, len(out)))
 		}
+		// Ensure extractors see the final persisted chunk key when attaching
+		// graph provenance (SourceIDs).
+		c.ChunkID = key
 		out[key] = c
 	}
 	return out

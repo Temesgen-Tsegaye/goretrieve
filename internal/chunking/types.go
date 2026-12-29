@@ -9,6 +9,7 @@
 package chunking
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -192,6 +193,26 @@ type AnalyzeResult struct {
 	Description string `json:"description,omitempty"`
 	Type        string `json:"type,omitempty"`
 	Equation    string `json:"equation,omitempty"`
+}
+
+// MultimodalAnalyzeInput describes one sidecar modality item to analyze with
+// a VLM (images) or LLM (tables/equations).
+type MultimodalAnalyzeInput struct {
+	DocID     string   `json:"doc_id"`
+	FilePath  string   `json:"file_path"`
+	Kind      string   `json:"kind"` // drawing | table | equation
+	ID        string   `json:"id"`
+	Content   string   `json:"content,omitempty"`
+	Caption   string   `json:"caption,omitempty"`
+	Headings  []string `json:"headings,omitempty"`
+	ImagePath string   `json:"image_path,omitempty"`
+	MimeType  string   `json:"mime_type,omitempty"`
+}
+
+// MultimodalAnalyzer populates llm_analyze_result for sidecar modality items
+// before chunking so BuildMMChunks can materialize them as chunks.
+type MultimodalAnalyzer interface {
+	Analyze(ctx context.Context, in MultimodalAnalyzeInput) (*AnalyzeResult, error)
 }
 
 // BlocksSidecarCorruptError reports a malformed sidecar file. Callers must

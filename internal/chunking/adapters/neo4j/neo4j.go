@@ -350,6 +350,160 @@ ON MATCH SET
 	return nil
 }
 
+// PutGraph implements chunking.GraphStore with authoritative description
+// replacement and additive provenance.
+func (g *GraphStore) PutGraph(ctx context.Context, project string, entities []chunking.Entity, relations []chunking.Relation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(entities) == 0 && len(relations) == 0 {
+		return nil
+	}
+	project = projectID(project)
+
+	type entityRow struct {
+		Key         string   `json:"key"`
+		Name        string   `json:"name"`
+		Type        string   `json:"type"`
+		Description string   `json:"description"`
+		SourceIDs   []string `json:"source_ids"`
+		FilePaths   []string `json:"file_paths"`
+	}
+	entityMap := map[string]entityRow{}
+	for _, e := range entities {
+		name := strings.TrimSpace(e.Name)
+		key := chunking.NormalizeGraphName(name)
+		if key == "" {
+			continue
+		}
+		entityMap[key] = entityRow{
+			Key:         key,
+			Name:        name,
+			Type:        strings.TrimSpace(e.Type),
+			Description: strings.TrimSpace(e.Description),
+			SourceIDs:   uniqueStrings(e.SourceIDs),
+			FilePaths:   uniqueStrings(e.FilePaths),
+		}
+	}
+	type relationRow struct {
+		SourceKey   string   `json:"source_key"`
+		TargetKey   string   `json:"target_key"`
+		Description string   `json:"description"`
+		Keywords    []string `json:"keywords"`
+		Weight      float64  `json:"weight"`
+		SourceIDs   []string `json:"source_ids"`
+		FilePaths   []string `json:"file_paths"`
+	}
+	relRows := make([]relationRow, 0, len(relations))
+	for _, r := range relations {
+		srcName := strings.TrimSpace(r.Source)
+		dstName := strings.TrimSpace(r.Target)
+		srcKey := chunking.NormalizeGraphName(srcName)
+		dstKey := chunking.NormalizeGraphName(dstName)
+		if srcKey == "" || dstKey == "" || srcKey == dstKey {
+			continue
+		}
+		if _, ok := entityMap[srcKey]; !ok {
+			entityMap[srcKey] = entityRow{Key: srcKey, Name: srcName, SourceIDs: uniqueStrings(r.SourceIDs), FilePaths: uniqueStrings(r.FilePaths)}
+		}
+		if _, ok := entityMap[dstKey]; !ok {
+			entityMap[dstKey] = entityRow{Key: dstKey, Name: dstName, SourceIDs: uniqueStrings(r.SourceIDs), FilePaths: uniqueStrings(r.FilePaths)}
+		}
+		relRows = append(relRows, relationRow{
+			SourceKey:   srcKey,
+			TargetKey:   dstKey,
+			Description: strings.TrimSpace(r.Description),
+			Keywords:    uniqueStrings(r.Keywords),
+			Weight:      r.Weight,
+			SourceIDs:   uniqueStrings(r.SourceIDs),
+			FilePaths:   uniqueStrings(r.FilePaths),
+		})
+	}
+	paramEntities := make([]map[string]any, 0, len(entityMap))
+	for _, e := range entityMap {
+		paramEntities = append(paramEntities, map[string]any{
+			"key":         e.Key,
+			"name":        e.Name,
+			"type":        e.Type,
+			"description": e.Description,
+			"source_ids":  e.SourceIDs,
+			"file_paths":  e.FilePaths,
+		})
+	}
+	paramRelations := make([]map[string]any, 0, len(relRows))
+	for _, r := range relRows {
+		paramRelations = append(paramRelations, map[string]any{
+			"source_key":  r.SourceKey,
+			"target_key":  r.TargetKey,
+			"description": r.Description,
+			"keywords":    r.Keywords,
+			"weight":      r.Weight,
+			"source_ids":  r.SourceIDs,
+			"file_paths":  r.FilePaths,
+		})
+	}
+
+	session := g.driver.NewSession(ctx, neo4jdriver.SessionConfig{DatabaseName: g.database})
+	defer session.Close(ctx)
+	work := func(tx neo4jdriver.ManagedTransaction) (any, error) {
+		if len(paramEntities) > 0 {
+			res, err := tx.Run(ctx, `
+UNWIND $entities AS row
+MERGE (e:Entity {project_id: $project, key: row.key})
+ON CREATE SET
+  e.name = row.name,
+  e.type = row.type,
+  e.description = row.description,
+  e.source_ids = row.source_ids,
+  e.file_paths = row.file_paths
+ON MATCH SET
+  e.name = CASE WHEN coalesce(e.name, '') = '' THEN row.name ELSE e.name END,
+  e.type = CASE WHEN row.type <> '' THEN row.type ELSE coalesce(e.type, '') END,
+  e.description = row.description,
+  e.source_ids = reduce(acc = coalesce(e.source_ids, []), s IN row.source_ids | CASE WHEN s IN acc THEN acc ELSE acc + s END),
+  e.file_paths = reduce(acc = coalesce(e.file_paths, []), p IN row.file_paths | CASE WHEN p IN acc THEN acc ELSE acc + p END)
+`, map[string]any{"project": project, "entities": paramEntities})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := res.Consume(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if len(paramRelations) > 0 {
+			res, err := tx.Run(ctx, `
+UNWIND $relations AS row
+MATCH (a:Entity {project_id: $project, key: row.source_key})
+MATCH (b:Entity {project_id: $project, key: row.target_key})
+MERGE (a)-[r:RELATION {project_id: $project}]->(b)
+ON CREATE SET
+  r.description = row.description,
+  r.keywords = row.keywords,
+  r.weight = row.weight,
+  r.source_ids = row.source_ids,
+  r.file_paths = row.file_paths
+ON MATCH SET
+  r.description = row.description,
+  r.keywords = row.keywords,
+  r.weight = row.weight,
+  r.source_ids = reduce(acc = coalesce(r.source_ids, []), s IN row.source_ids | CASE WHEN s IN acc THEN acc ELSE acc + s END),
+  r.file_paths = reduce(acc = coalesce(r.file_paths, []), p IN row.file_paths | CASE WHEN p IN acc THEN acc ELSE acc + p END)
+`, map[string]any{"project": project, "relations": paramRelations})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := res.Consume(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	if _, err := session.ExecuteWrite(ctx, work); err != nil {
+		return fmt.Errorf("neo4j: put graph: %w", err)
+	}
+	return nil
+}
+
 func (g *GraphStore) queryEntities(ctx context.Context, cypher string, params map[string]any) ([]chunking.Entity, error) {
 	session := g.driver.NewSession(ctx, neo4jdriver.SessionConfig{DatabaseName: g.database, AccessMode: neo4jdriver.AccessModeRead})
 	defer session.Close(ctx)

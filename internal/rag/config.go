@@ -22,6 +22,7 @@ type Config struct {
 	Embedding EmbeddingConfig `yaml:"embedding" json:"embedding"`
 	Chunking  ChunkingConfig  `yaml:"chunking" json:"chunking"`
 	Retrieval RetrievalConfig `yaml:"retrieval" json:"retrieval"`
+	Rerank    RerankConfig    `yaml:"rerank" json:"rerank"`
 	LLM       LLMConfig       `yaml:"llm" json:"llm"`
 	Ingest    IngestConfig    `yaml:"ingest" json:"ingest"`
 }
@@ -63,6 +64,17 @@ type GraphConfig struct {
 	EntityTopK        int     `yaml:"entity_top_k" json:"entity_top_k"`
 	MaxChunksPerDoc   int     `yaml:"max_chunks_per_doc" json:"max_chunks_per_doc"`
 	ExtractionWorkers int     `yaml:"extraction_workers" json:"extraction_workers"`
+	// Gleaning is the number of follow-up extraction passes per chunk.
+	MaxGleanings int `yaml:"max_gleanings" json:"max_gleanings"`
+	// MergeSummary uses the extraction LLM to summarize descriptions when
+	// merging an entity/relation across chunks/documents (falls back to
+	// deterministic concatenation when disabled or unavailable).
+	MergeSummary bool `yaml:"merge_summary" json:"merge_summary"`
+	// SummaryLanguage asks the extractor/merger to write descriptions in the
+	// given language (empty keeps the document language).
+	SummaryLanguage string `yaml:"summary_language" json:"summary_language"`
+	// EntityTypes optionally restricts the entity type vocabulary.
+	EntityTypes []string `yaml:"entity_types" json:"entity_types,omitempty"`
 }
 
 // EmbeddingConfig configures the embedding provider. provider is one of
@@ -102,10 +114,45 @@ type RetrievalConfig struct {
 	TokenBudget   int     `yaml:"token_budget" json:"token_budget"`
 }
 
-// LLMConfig configures ADK answer generation over an OpenAI-compatible chat
-// completion endpoint.
+// RerankConfig configures an optional HTTP cross-encoder reranker.
+type RerankConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	BaseURL        string `yaml:"base_url" json:"base_url"`
+	Model          string `yaml:"model" json:"model"`
+	APIKey         string `yaml:"api_key" json:"-"`
+	APIKeyEnv      string `yaml:"api_key_env" json:"api_key_env"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	TopN           int    `yaml:"top_n" json:"top_n"`
+}
+
+// LLMConfig configures answer generation and extraction over an
+// OpenAI-compatible chat completion endpoint.
 type LLMConfig struct {
 	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	BaseURL        string `yaml:"base_url" json:"base_url"`
+	Model          string `yaml:"model" json:"model"`
+	APIKey         string `yaml:"api_key" json:"-"`
+	APIKeyEnv      string `yaml:"api_key_env" json:"api_key_env"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	SystemPrompt   string `yaml:"system_prompt" json:"-"`
+	// CacheEnabled caches query answers and extraction/keyword LLM responses
+	// in the KV store (llm_response_cache namespace).
+	CacheEnabled bool `yaml:"cache_enabled" json:"cache_enabled"`
+	// Roles optionally overrides the default model per LightRAG role. Empty
+	// fields inherit from the top-level LLM config.
+	Roles LLMRolesConfig `yaml:"roles" json:"roles"`
+}
+
+// LLMRolesConfig holds role-specific LLM overrides.
+type LLMRolesConfig struct {
+	Extract LLMRoleConfig `yaml:"extract" json:"extract"`
+	Query   LLMRoleConfig `yaml:"query" json:"query"`
+	Keyword LLMRoleConfig `yaml:"keyword" json:"keyword"`
+	VLM     LLMRoleConfig `yaml:"vlm" json:"vlm"`
+}
+
+// LLMRoleConfig is one role-specific override.
+type LLMRoleConfig struct {
 	BaseURL        string `yaml:"base_url" json:"base_url"`
 	Model          string `yaml:"model" json:"model"`
 	APIKey         string `yaml:"api_key" json:"-"`
@@ -150,8 +197,10 @@ func DefaultConfig() Config {
 			MaxHops:           1,
 			Weight:            0.3,
 			EntityTopK:        8,
-			MaxChunksPerDoc:   8,
+			MaxChunksPerDoc:   0,
 			ExtractionWorkers: 8,
+			MaxGleanings:      1,
+			MergeSummary:      true,
 		},
 		Embedding: EmbeddingConfig{
 			Provider:       "local",
@@ -177,12 +226,17 @@ func DefaultConfig() Config {
 			KeywordWeight: 0.4,
 			TokenBudget:   4000,
 		},
+		Rerank: RerankConfig{
+			TimeoutSeconds: 30,
+			APIKeyEnv:      "RERANK_API_KEY",
+		},
 		LLM: LLMConfig{
 			Enabled:        true,
 			BaseURL:        "https://api.deepseek.com",
 			Model:          "deepseek-chat",
 			APIKeyEnv:      "DEEPSEEK_API_KEY",
 			TimeoutSeconds: 120,
+			CacheEnabled:   true,
 		},
 		Ingest: IngestConfig{
 			OutputDir: "data/extracted",
@@ -275,8 +329,11 @@ func (c *Config) Normalize() {
 	if c.Graph.EntityTopK <= 0 {
 		c.Graph.EntityTopK = d.Graph.EntityTopK
 	}
-	if c.Graph.MaxChunksPerDoc <= 0 {
-		c.Graph.MaxChunksPerDoc = d.Graph.MaxChunksPerDoc
+	if c.Graph.MaxChunksPerDoc < 0 {
+		c.Graph.MaxChunksPerDoc = 0
+	}
+	if c.Graph.MaxGleanings < 0 {
+		c.Graph.MaxGleanings = 0
 	}
 	if c.Graph.ExtractionWorkers <= 0 {
 		c.Graph.ExtractionWorkers = d.Graph.ExtractionWorkers
@@ -377,6 +434,12 @@ func (c *Config) Normalize() {
 	if c.LLM.TimeoutSeconds <= 0 {
 		c.LLM.TimeoutSeconds = d.LLM.TimeoutSeconds
 	}
+	if strings.TrimSpace(c.Rerank.APIKeyEnv) == "" {
+		c.Rerank.APIKeyEnv = d.Rerank.APIKeyEnv
+	}
+	if c.Rerank.TimeoutSeconds <= 0 {
+		c.Rerank.TimeoutSeconds = d.Rerank.TimeoutSeconds
+	}
 
 	if strings.TrimSpace(c.Ingest.OutputDir) == "" {
 		c.Ingest.OutputDir = d.Ingest.OutputDir
@@ -415,4 +478,43 @@ func (c Config) toLLMConfig() llm.Config {
 		TimeoutSeconds: c.LLM.TimeoutSeconds,
 		SystemPrompt:   c.LLM.SystemPrompt,
 	}
+}
+
+// toLLMConfigForRole resolves the effective LLM config for one role
+// (query, extract, keyword or vlm), falling back to the top-level llm config
+// for any unset role fields.
+func (c Config) toLLMConfigForRole(role string) llm.Config {
+	base := c.toLLMConfig()
+	var override LLMRoleConfig
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "extract":
+		override = c.LLM.Roles.Extract
+	case "query":
+		override = c.LLM.Roles.Query
+	case "keyword":
+		override = c.LLM.Roles.Keyword
+	case "vlm":
+		override = c.LLM.Roles.VLM
+	default:
+		return base
+	}
+	if strings.TrimSpace(override.BaseURL) != "" {
+		base.BaseURL = override.BaseURL
+	}
+	if strings.TrimSpace(override.Model) != "" {
+		base.Model = override.Model
+	}
+	if strings.TrimSpace(override.APIKey) != "" {
+		base.APIKey = override.APIKey
+	}
+	if strings.TrimSpace(override.APIKeyEnv) != "" {
+		base.APIKeyEnv = override.APIKeyEnv
+	}
+	if override.TimeoutSeconds > 0 {
+		base.TimeoutSeconds = override.TimeoutSeconds
+	}
+	if strings.TrimSpace(override.SystemPrompt) != "" {
+		base.SystemPrompt = override.SystemPrompt
+	}
+	return base
 }

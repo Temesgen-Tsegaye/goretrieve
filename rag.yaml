@@ -85,11 +85,17 @@ graph:
   max_hops: 1
   weight: 0.3 # graph contribution to hybrid retrieval
   entity_top_k: 8
-  # LLM extraction guards for very large documents (chunked logs/archives).
-  # Lower max_chunks_per_doc = faster indexing; increase if graph quality is
-  # more important than speed.
-  max_chunks_per_doc: 8
+  # Chunk extraction: 0 means extract every chunk (LightRAG parity).
+  # Set a positive max_chunks_per_doc only to cap very large documents.
+  max_chunks_per_doc: 0
   extraction_workers: 8
+  # Gleaning passes look for entities/relations missed by the first pass.
+  max_gleanings: 1
+  # Summarize descriptions with the extract LLM when merging an entity or
+  # relation across chunks/documents (falls back to concatenation offline).
+  merge_summary: true
+  # summary_language: English
+  # entity_types: [person, organization, location, concept, document, other]
 
 embedding:
   # "local" = dependency-free lexical hashing embeddings (works offline; cosine
@@ -126,6 +132,17 @@ retrieval:
   keyword_weight: 0.4
   token_budget: 4000
 
+rerank:
+  # Optional HTTP cross-encoder reranker (e.g. Jina/Cohere/vLLM rerank
+  # endpoint). When enabled, results are reordered by relevance score; on
+  # failure retrieval keeps the original order.
+  enabled: false
+  base_url: http://localhost:8080/rerank
+  model: BAAI/bge-reranker-v2-m3
+  api_key_env: RERANK_API_KEY
+  timeout_seconds: 30
+  top_n: 0
+
 llm:
   # Answer generation runs a Google ADK agent (llmagent + runner) against an
   # OpenAI-compatible Chat Completions model endpoint (DeepSeek by default).
@@ -134,6 +151,28 @@ llm:
   model: deepseek-chat
   api_key_env: DEEPSEEK_API_KEY # set in .env / environment; never commit keys
   timeout_seconds: 120
+  # Cache query answers, keyword extraction and graph extraction responses in
+  # llm_response_cache; answer cache entries are cleared on ingest/delete.
+  cache_enabled: true
+  # Optional role-specific model overrides (fall back to the config above when
+  # a field is empty). Mirrors LightRAG's EXTRACT/QUERY/KEYWORD/VLM roles.
+  # roles:
+  #   extract:
+  #     base_url: https://api.deepseek.com
+  #     model: deepseek-chat
+  #     api_key_env: DEEPSEEK_API_KEY
+  #   keyword:
+  #     base_url: https://api.deepseek.com
+  #     model: deepseek-chat
+  #     api_key_env: DEEPSEEK_API_KEY
+  #   query:
+  #     base_url: https://api.deepseek.com
+  #     model: deepseek-chat
+  #     api_key_env: DEEPSEEK_API_KEY
+  #   vlm:
+  #     base_url: https://api.openai.com/v1
+  #     model: gpt-4o-mini
+  #     api_key_env: OPENAI_API_KEY
 
 ingest:
   # Parsed sidecars live under <output_dir>/<project_id>/<doc_id>/ for direct

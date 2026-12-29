@@ -29,6 +29,7 @@ import (
 	"goretrieve/internal/ingest"
 	"goretrieve/internal/llm"
 	"goretrieve/internal/parser"
+	"goretrieve/internal/rerank"
 	"goretrieve/internal/retrieval"
 )
 
@@ -38,23 +39,30 @@ var ErrNotFound = errors.New("rag: document not found")
 // Engine is the document service: parsing, chunking, embedding, storage and
 // retrieval share one set of stores and configuration.
 type Engine struct {
-	cfg            Config
-	parserCfg      parser.Config
-	registry       *parser.Registry
-	kv             chunking.KVStore
-	vector         chunking.VectorStore
-	graph          chunking.GraphStore
-	embedder       chunking.Embedder
-	tokenizer      chunking.Tokenizer
-	pipeline       *chunking.Pipeline
-	retriever      *retrieval.Retriever
-	graphExtractor chunking.GraphExtractor
-	chat           *llm.Client
-	legacyConv     ingest.LegacyConverter
-	outputDir      string
-	originalDir    string
-	started        time.Time
-	closers        []func()
+	cfg                Config
+	parserCfg          parser.Config
+	registry           *parser.Registry
+	kv                 chunking.KVStore
+	vector             chunking.VectorStore
+	graph              chunking.GraphStore
+	embedder           chunking.Embedder
+	tokenizer          chunking.Tokenizer
+	pipeline           *chunking.Pipeline
+	retriever          *retrieval.Retriever
+	graphExtractor     chunking.GraphExtractor
+	graphSummarizer    chunking.GraphSummarizer
+	multimodalAnalyzer chunking.MultimodalAnalyzer
+	chat               *llm.Client
+	keywordChat        *llm.Client
+	extractChat        *llm.Client
+	vlmChat            *llm.Client
+	keywordExtractor   retrieval.KeywordExtractor
+	reranker           retrieval.Reranker
+	legacyConv         ingest.LegacyConverter
+	outputDir          string
+	originalDir        string
+	started            time.Time
+	closers            []func()
 
 	defaultRouting parser.RoutingConfig
 	routingMu      sync.Mutex
@@ -228,32 +236,37 @@ type Stats struct {
 
 // Info is the public runtime configuration (no secrets).
 type Info struct {
-	StorageBackend          string   `json:"storage_backend"`
-	GraphEnabled            bool     `json:"graph_enabled"`
-	GraphBackend            string   `json:"graph_backend"`
-	GraphExtraction         string   `json:"graph_extraction"`
-	EmbeddingProvider       string   `json:"embedding_provider"`
-	EmbeddingModel          string   `json:"embedding_model"`
-	EmbeddingDimension      int      `json:"embedding_dimension"`
-	LLMModel                string   `json:"llm_model"`
-	LLMAvailable            bool     `json:"llm_available"`
-	LLMError                string   `json:"llm_error,omitempty"`
-	DefaultStrategy         string   `json:"default_strategy"`
-	ChunkTokenSize          int      `json:"chunk_token_size"`
-	ChunkOverlap            int      `json:"chunk_overlap_token_size"`
-	EmbeddingTokenLimit     int      `json:"embedding_token_limit"`
-	EmbeddingBatchSize      int      `json:"embedding_batch_size"`
-	DefaultMode             string   `json:"default_mode"`
-	DefaultTopK             int      `json:"default_top_k"`
-	MaxTopK                 int      `json:"max_top_k"`
-	VectorWeight            float64  `json:"vector_weight"`
-	KeywordWeight           float64  `json:"keyword_weight"`
-	TokenBudget             int      `json:"token_budget"`
-	OutputDir               string   `json:"output_dir"`
-	OriginalsDir            string   `json:"originals_dir"`
-	SupportedStrategies     []string `json:"supported_strategies"`
-	SupportedModes          []string `json:"supported_modes"`
-	SupportedProcessOptions []string `json:"supported_process_options"`
+	StorageBackend          string            `json:"storage_backend"`
+	GraphEnabled            bool              `json:"graph_enabled"`
+	GraphBackend            string            `json:"graph_backend"`
+	GraphExtraction         string            `json:"graph_extraction"`
+	EmbeddingProvider       string            `json:"embedding_provider"`
+	EmbeddingModel          string            `json:"embedding_model"`
+	EmbeddingDimension      int               `json:"embedding_dimension"`
+	LLMModel                string            `json:"llm_model"`
+	LLMRoleModels           map[string]string `json:"llm_role_models,omitempty"`
+	LLMAvailable            bool              `json:"llm_available"`
+	LLMError                string            `json:"llm_error,omitempty"`
+	LLMCacheEnabled         bool              `json:"llm_cache_enabled"`
+	RerankEnabled           bool              `json:"rerank_enabled"`
+	RerankModel             string            `json:"rerank_model,omitempty"`
+	MultimodalEnabled       bool              `json:"multimodal_enabled"`
+	DefaultStrategy         string            `json:"default_strategy"`
+	ChunkTokenSize          int               `json:"chunk_token_size"`
+	ChunkOverlap            int               `json:"chunk_overlap_token_size"`
+	EmbeddingTokenLimit     int               `json:"embedding_token_limit"`
+	EmbeddingBatchSize      int               `json:"embedding_batch_size"`
+	DefaultMode             string            `json:"default_mode"`
+	DefaultTopK             int               `json:"default_top_k"`
+	MaxTopK                 int               `json:"max_top_k"`
+	VectorWeight            float64           `json:"vector_weight"`
+	KeywordWeight           float64           `json:"keyword_weight"`
+	TokenBudget             int               `json:"token_budget"`
+	OutputDir               string            `json:"output_dir"`
+	OriginalsDir            string            `json:"originals_dir"`
+	SupportedStrategies     []string          `json:"supported_strategies"`
+	SupportedModes          []string          `json:"supported_modes"`
+	SupportedProcessOptions []string          `json:"supported_process_options"`
 }
 
 // New builds the engine and validates its dependencies.
@@ -374,8 +387,36 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		return nil, err
 	}
 
-	e.chat = llm.New(cfg.toLLMConfig())
-	e.graphExtractor = newGraphExtractor(e.chat, cfg.Graph.Extraction, cfg.Graph.MaxChunksPerDoc, cfg.Graph.ExtractionWorkers)
+	e.chat = llm.New(cfg.toLLMConfigForRole("query"))
+	e.keywordChat = llm.New(cfg.toLLMConfigForRole("keyword"))
+	e.extractChat = llm.New(cfg.toLLMConfigForRole("extract"))
+	e.vlmChat = llm.New(cfg.toLLMConfigForRole("vlm"))
+	e.keywordExtractor = newLLMKeywordExtractor(e.keywordChat, e.kv, cfg.LLM.CacheEnabled)
+	e.graphExtractor = newGraphExtractor(e.extractChat, e.kv, cfg.LLM.CacheEnabled, cfg.Graph)
+	if gs, ok := e.graphExtractor.(chunking.GraphSummarizer); ok {
+		e.graphSummarizer = gs
+	}
+	if e.vlmChat != nil && e.vlmChat.Available() == nil {
+		e.multimodalAnalyzer = newMultimodalAnalyzer(e.vlmChat)
+	}
+	if cfg.Rerank.Enabled {
+		apiKey := strings.TrimSpace(cfg.Rerank.APIKey)
+		if apiKey == "" && cfg.Rerank.APIKeyEnv != "" {
+			apiKey = strings.TrimSpace(os.Getenv(cfg.Rerank.APIKeyEnv))
+		}
+		rr, rerr := rerank.New(rerank.Config{
+			BaseURL: cfg.Rerank.BaseURL,
+			Model:   cfg.Rerank.Model,
+			APIKey:  apiKey,
+			Timeout: time.Duration(cfg.Rerank.TimeoutSeconds) * time.Second,
+			TopN:    cfg.Rerank.TopN,
+		})
+		if rerr != nil {
+			e.Close()
+			return nil, fmt.Errorf("rag: reranker: %w", rerr)
+		}
+		e.reranker = rr
+	}
 
 	chunker := &chunking.Chunker{
 		Tokenizer:              e.tokenizer,
@@ -391,6 +432,8 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 		Chunker:                chunker,
 		Graph:                  e.graph,
 		GraphExtractor:         e.graphExtractor,
+		GraphSummarizer:        e.graphSummarizer,
+		MultimodalAnalyzer:     e.multimodalAnalyzer,
 		EmbeddingTokenLimit:    cfg.Chunking.EmbeddingTokenLimit,
 		EmbeddingBatchSize:     cfg.Chunking.EmbeddingBatchSize,
 		MaxExtractInputTokens:  cfg.Chunking.MaxExtractInputTokens,
@@ -402,16 +445,18 @@ func New(ctx context.Context, cfg Config, parserCfg parser.Config) (*Engine, err
 	}
 	e.pipeline = pipe
 	e.retriever = retrieval.New(e.kv, e.vector, e.embedder, e.tokenizer, retrieval.Config{
-		DefaultMode:   cfg.Retrieval.DefaultMode,
-		DefaultTopK:   cfg.Retrieval.DefaultTopK,
-		MaxTopK:       cfg.Retrieval.MaxTopK,
-		VectorWeight:  cfg.Retrieval.VectorWeight,
-		KeywordWeight: cfg.Retrieval.KeywordWeight,
-		TokenBudget:   cfg.Retrieval.TokenBudget,
-		GraphMaxHops:  cfg.Graph.MaxHops,
-		GraphWeight:   cfg.Graph.Weight,
-		GraphTopK:     cfg.Graph.EntityTopK,
-		Planner:       newRetrievalModePlanner(e.chat),
+		DefaultMode:      cfg.Retrieval.DefaultMode,
+		DefaultTopK:      cfg.Retrieval.DefaultTopK,
+		MaxTopK:          cfg.Retrieval.MaxTopK,
+		VectorWeight:     cfg.Retrieval.VectorWeight,
+		KeywordWeight:    cfg.Retrieval.KeywordWeight,
+		TokenBudget:      cfg.Retrieval.TokenBudget,
+		GraphMaxHops:     cfg.Graph.MaxHops,
+		GraphWeight:      cfg.Graph.Weight,
+		GraphTopK:        cfg.Graph.EntityTopK,
+		Planner:          newRetrievalModePlanner(e.keywordChat),
+		KeywordExtractor: e.keywordExtractor,
+		Reranker:         e.reranker,
 	}, e.graph)
 
 	if parserCfg.Converter.Enabled {
@@ -478,6 +523,12 @@ func (e *Engine) Info() Info {
 	if e.cfg.Graph.Enabled {
 		graphBackend = e.cfg.Graph.Backend
 	}
+	roleModels := map[string]string{
+		"query":   e.chat.Model(),
+		"extract": e.extractChat.Model(),
+		"keyword": e.keywordChat.Model(),
+		"vlm":     e.vlmChat.Model(),
+	}
 	return Info{
 		StorageBackend:          e.cfg.Storage.Backend,
 		GraphEnabled:            e.cfg.Graph.Enabled,
@@ -487,8 +538,13 @@ func (e *Engine) Info() Info {
 		EmbeddingModel:          e.embedder.ModelID(),
 		EmbeddingDimension:      e.embedder.Dimension(),
 		LLMModel:                e.chat.Model(),
+		LLMRoleModels:           roleModels,
 		LLMAvailable:            llmAvailable,
 		LLMError:                llmErrMsg,
+		LLMCacheEnabled:         e.cfg.LLM.CacheEnabled,
+		RerankEnabled:           e.reranker != nil,
+		RerankModel:             e.cfg.Rerank.Model,
+		MultimodalEnabled:       e.multimodalAnalyzer != nil,
 		DefaultStrategy:         e.cfg.Chunking.DefaultStrategy,
 		ChunkTokenSize:          e.cfg.Chunking.ChunkTokenSize,
 		ChunkOverlap:            e.cfg.Chunking.ChunkOverlap,
@@ -630,6 +686,7 @@ func (e *Engine) IngestText(ctx context.Context, content string, opts IngestOpti
 		return nil, err
 	}
 	rt.retriever.Invalidate()
+	e.invalidateAnswerCache(ctx, projectID)
 	out := ingestResultFrom(docID, name, projectID, res, chunking.ParseFormatRaw, "", "", time.Since(start))
 	slog.Info("text ingest complete", "project_id", projectID, "name", name, "doc_id", docID, "chunks", out.Chunks, "tokens", out.Tokens, "duration_ms", out.DurationMS)
 	return out, nil
@@ -992,6 +1049,7 @@ func (e *Engine) ChunkParsedDocuments(ctx context.Context, docs []ParsedDocument
 	if len(batch.Results) > 0 || len(batch.Paused) > 0 {
 		if len(batch.Results) > 0 {
 			rt.retriever.Invalidate()
+			e.invalidateAnswerCache(ctx, projectID)
 		}
 		slog.Info("chunk complete",
 			"documents", len(batch.Results),
@@ -1126,7 +1184,9 @@ func (e *Engine) Retrieve(ctx context.Context, query string, opts retrieval.Opti
 }
 
 // Answer retrieves context for query and asks the configured LLM to answer.
-// It returns the retrieval result even when answer generation fails.
+// It returns the retrieval result even when answer generation fails. Query
+// answers are cached in llm_response_cache when llm.cache_enabled is true and
+// the cache is invalidated after document mutations.
 func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Options) (*retrieval.Result, *llm.Answer, error) {
 	projectID, err := e.requireProject(ctx, opts.ProjectID)
 	if err != nil {
@@ -1141,17 +1201,71 @@ func (e *Engine) Answer(ctx context.Context, query string, opts retrieval.Option
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(res.Hits) == 0 {
-		return res, nil, errors.New("rag: no relevant chunks found")
-	}
-	if err := e.chat.Available(); err != nil {
-		return res, nil, err
-	}
-	ans, err := e.chat.Answer(ctx, query, res.Context)
+	ans, err := e.answerForResult(ctx, projectID, query, res)
 	if err != nil {
 		return res, nil, err
 	}
 	return res, ans, nil
+}
+
+func (e *Engine) answerCacheKey(projectID, query string, res *retrieval.Result) string {
+	return cacheStoreKey(projectID, "answer", e.chat.Model(), query, res.Mode, res.RequestedMode, res.Context)
+}
+
+func (e *Engine) answerForResult(ctx context.Context, projectID, query string, res *retrieval.Result) (*llm.Answer, error) {
+	if res == nil || len(res.Hits) == 0 {
+		return nil, errors.New("rag: no relevant chunks found")
+	}
+	if err := e.chat.Available(); err != nil {
+		return nil, err
+	}
+	cacheKey := e.answerCacheKey(projectID, query, res)
+	if e.cfg.LLM.CacheEnabled {
+		var cached llm.Answer
+		if cacheGetJSON(ctx, e.kv, cacheKey, &cached) && strings.TrimSpace(cached.Answer) != "" {
+			return &cached, nil
+		}
+	}
+	ans, err := e.chat.Answer(ctx, query, res.Context)
+	if err != nil {
+		return nil, err
+	}
+	if e.cfg.LLM.CacheEnabled {
+		_ = cacheSetJSON(ctx, e.kv, cacheKey, ans)
+	}
+	return ans, nil
+}
+
+// StreamAnswer generates an answer for a previously retrieved result, invoking
+// onDelta for each streamed token. Cached answers are delivered as one delta.
+func (e *Engine) StreamAnswer(ctx context.Context, projectID, query string, res *retrieval.Result, onDelta func(string) error) (*llm.Answer, error) {
+	if res == nil || len(res.Hits) == 0 {
+		return nil, errors.New("rag: no relevant chunks found")
+	}
+	if err := e.chat.Available(); err != nil {
+		return nil, err
+	}
+	projectID = NormalizeProjectID(projectID)
+	cacheKey := e.answerCacheKey(projectID, query, res)
+	if e.cfg.LLM.CacheEnabled {
+		var cached llm.Answer
+		if cacheGetJSON(ctx, e.kv, cacheKey, &cached) && strings.TrimSpace(cached.Answer) != "" {
+			if onDelta != nil {
+				if err := onDelta(cached.Answer); err != nil {
+					return nil, err
+				}
+			}
+			return &cached, nil
+		}
+	}
+	ans, err := e.chat.AnswerStream(ctx, query, res.Context, onDelta)
+	if err != nil {
+		return nil, err
+	}
+	if e.cfg.LLM.CacheEnabled {
+		_ = cacheSetJSON(ctx, e.kv, cacheKey, ans)
+	}
+	return ans, nil
 }
 
 // Documents lists all stored documents, newest first.
@@ -1355,10 +1469,8 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string, projectID ...
 		if err := rt.vector.Delete(ctx, chunking.NSChunksVDB, keys); err != nil {
 			return err
 		}
-		if e.graph != nil {
-			if err := e.graph.DeleteSources(ctx, id, keys); err != nil {
-				return err
-			}
+		if err := rt.pipeline.RemoveGraphSources(ctx, id, keys); err != nil {
+			return err
 		}
 	}
 	if err := rt.kv.Delete(ctx, chunking.NSFullDocs, []string{docID}); err != nil {
@@ -1371,6 +1483,7 @@ func (e *Engine) DeleteDocument(ctx context.Context, docID string, projectID ...
 		return ErrNotFound
 	}
 	rt.retriever.Invalidate()
+	e.invalidateAnswerCache(ctx, id)
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -1124,5 +1125,60 @@ func TestUploadPreservesOriginalAndMirrorsZipFolders(t *testing.T) {
 	}
 	if archive, _ := meta.Extra["archive"].(string); archive != origPath {
 		t.Errorf("meta archive = %q, want %q", archive, origPath)
+	}
+}
+
+func TestStreamingAnswerEndpoint(t *testing.T) {
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !req.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"Answer [1]."},"finish_reason":"stop"}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Employees \"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"get twenty days [1].\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer llmSrv.Close()
+
+	cfg := rag.DefaultConfig()
+	cfg.Ingest.OutputDir = t.TempDir()
+	cfg.Ingest.OriginalDir = t.TempDir()
+	cfg.Embedding.Provider = "local"
+	cfg.Embedding.Dimension = 128
+	cfg.Graph.Extraction = "heuristic"
+	cfg.LLM.Enabled = true
+	cfg.LLM.BaseURL = llmSrv.URL
+	cfg.LLM.Model = "test-model"
+	cfg.LLM.APIKey = "test-key"
+	cfg.LLM.TimeoutSeconds = 5
+	eng, err := rag.New(t.Context(), cfg, parser.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Close)
+	h := New(eng, cfg, "test")
+	if _, err := eng.IngestText(t.Context(), "Employees receive twenty days of annual leave each year.", rag.IngestOptions{Name: "leave.txt", Strategy: "R"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := doJSON(t, h, http.MethodPost, "/api/answer/stream", map[string]any{
+		"query": "annual leave days", "mode": "keyword", "top_k": 3,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("content-type = %q", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"event: meta", "event: delta", "event: done", "Employees ", "get twenty days [1].", `"answer":"Employees get twenty days [1]."`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("SSE body missing %q:\n%s", want, body)
+		}
 	}
 }

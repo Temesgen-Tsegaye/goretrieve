@@ -22,8 +22,12 @@ type PipelineConfig struct {
 	// Graph enables GraphRAG indexing. When both Graph and GraphExtractor are
 	// set, every processed document is extracted into entities/relations,
 	// stored in the graph database and indexed in entities_vdb/relationships_vdb.
-	Graph          GraphStore
-	GraphExtractor GraphExtractor
+	Graph           GraphStore
+	GraphExtractor  GraphExtractor
+	GraphSummarizer GraphSummarizer
+	// MultimodalAnalyzer populates llm_analyze_result for sidecar modality
+	// items when process_options request i/t/e analysis.
+	MultimodalAnalyzer MultimodalAnalyzer
 
 	EmbeddingTokenLimit    int
 	EmbeddingChunkOverlap  int
@@ -172,6 +176,9 @@ func (p *Pipeline) process(ctx context.Context, doc FullDoc) (result *ProcessRes
 			return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "chunking", err)
 		}
 	}
+	if err := p.analyzeMultimodal(ctx, doc, loadedSidecar); err != nil {
+		return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "analysis", err)
+	}
 
 	// Resume/retry guard: remove previously written chunks and vectors before
 	// rebuilding.
@@ -179,10 +186,8 @@ func (p *Pipeline) process(ctx context.Context, doc FullDoc) (result *ProcessRes
 		if err := p.purgeChunks(ctx, priorStatus.ChunksList); err != nil {
 			return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "purge", err)
 		}
-		if p.cfg.Graph != nil {
-			if err := p.cfg.Graph.DeleteSources(ctx, doc.ProjectID, priorStatus.ChunksList); err != nil {
-				return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "graph", err)
-			}
+		if err := p.RemoveGraphSources(ctx, doc.ProjectID, priorStatus.ChunksList); err != nil {
+			return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "graph", err)
 		}
 		priorStatus.ChunksList = nil
 		priorStatus.ChunksCount = 0
@@ -213,7 +218,11 @@ func (p *Pipeline) process(ctx context.Context, doc FullDoc) (result *ProcessRes
 	chunkMap := BuildChunkMap(chunkOut.Ordered, doc.DocID, doc.FilePath, p.cfg.Tokenizer)
 	keys := sortedChunkKeys(chunkMap)
 
-	if p.cfg.Graph != nil && p.cfg.GraphExtractor != nil {
+	procOpts, optErr := ParseProcessOptions(doc.ProcessOptions)
+	if optErr != nil {
+		return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "chunking", optErr)
+	}
+	if p.cfg.Graph != nil && p.cfg.GraphExtractor != nil && !procOpts.SkipKG {
 		if err := p.indexGraph(ctx, doc, chunkMap); err != nil {
 			return nil, p.failStatus(ctx, doc, priorStatus, statusFound, startTS, "graph", err)
 		}
@@ -342,189 +351,6 @@ func (p *Pipeline) process(ctx context.Context, doc FullDoc) (result *ProcessRes
 		MMChunks:          chunkOut.MMChunks,
 		HardFallbackSplit: chunkOut.HardFallbackSplit,
 	}, nil
-}
-
-// indexGraph extracts entities/relations for the document's chunks, writes
-// them into the configured graph store and indexes their embeddings in the
-// entity/relationship vector namespaces.
-func (p *Pipeline) indexGraph(ctx context.Context, doc FullDoc, chunks map[string]Chunk) error {
-	entities, relations, err := p.cfg.GraphExtractor.Extract(ctx, doc, chunks)
-	if err != nil {
-		return fmt.Errorf("chunking: graph extraction: %w", err)
-	}
-	chunkIDs := make([]string, 0, len(chunks))
-	chunkIDSet := make(map[string]bool, len(chunks))
-	for id := range chunks {
-		chunkIDs = append(chunkIDs, id)
-		chunkIDSet[id] = true
-	}
-	sort.Strings(chunkIDs)
-	normalizeSources := func(ids []string) []string {
-		out := make([]string, 0, len(ids))
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if chunkIDSet[id] && !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-		if len(out) == 0 {
-			out = append(out, chunkIDs...)
-		}
-		return out
-	}
-	entityByName := map[string]Entity{}
-	for i := range entities {
-		name := strings.TrimSpace(entities[i].Name)
-		key := NormalizeGraphName(name)
-		if key == "" {
-			continue
-		}
-		entities[i].Name = name
-		entities[i].SourceIDs = normalizeSources(entities[i].SourceIDs)
-		if len(entities[i].FilePaths) == 0 {
-			entities[i].FilePaths = []string{doc.FilePath}
-		}
-		cur, ok := entityByName[key]
-		if ok {
-			mergeEntities(&cur, entities[i])
-			entityByName[key] = cur
-			continue
-		}
-		entities[i].SourceIDs = mergeUniqueStrings(entities[i].SourceIDs, nil, true)
-		entities[i].FilePaths = mergeUniqueStrings(entities[i].FilePaths, nil, true)
-		entityByName[key] = entities[i]
-	}
-	relationSeen := map[string]int{}
-	normalizedRelations := make([]Relation, 0, len(relations))
-	for _, r := range relations {
-		srcKey := NormalizeGraphName(r.Source)
-		dstKey := NormalizeGraphName(r.Target)
-		if srcKey == "" || dstKey == "" || srcKey == dstKey {
-			continue
-		}
-		r.Source = strings.TrimSpace(r.Source)
-		r.Target = strings.TrimSpace(r.Target)
-		r.SourceIDs = normalizeSources(r.SourceIDs)
-		if len(r.FilePaths) == 0 {
-			r.FilePaths = []string{doc.FilePath}
-		}
-		// Ensure relation endpoints exist in the indexed entity set too.
-		for _, endpoint := range []string{r.Source, r.Target} {
-			key := NormalizeGraphName(endpoint)
-			if key == "" {
-				continue
-			}
-			if _, ok := entityByName[key]; !ok {
-				entityByName[key] = Entity{
-					Name:      endpoint,
-					SourceIDs: mergeUniqueStrings(r.SourceIDs, nil, true),
-					FilePaths: mergeUniqueStrings(r.FilePaths, nil, true),
-				}
-			}
-		}
-		key := srcKey + "\x00" + dstKey
-		if idx, ok := relationSeen[key]; ok {
-			mergeRelations(&normalizedRelations[idx], r)
-			continue
-		}
-		r.SourceIDs = mergeUniqueStrings(r.SourceIDs, nil, true)
-		r.FilePaths = mergeUniqueStrings(r.FilePaths, nil, true)
-		relationSeen[key] = len(normalizedRelations)
-		normalizedRelations = append(normalizedRelations, r)
-	}
-	normalizedEntities := make([]Entity, 0, len(entityByName))
-	for _, e := range entityByName {
-		normalizedEntities = append(normalizedEntities, e)
-	}
-	sort.Slice(normalizedEntities, func(i, j int) bool { return normalizedEntities[i].Name < normalizedEntities[j].Name })
-	if err := p.cfg.Graph.UpsertGraph(ctx, doc.ProjectID, normalizedEntities, normalizedRelations); err != nil {
-		return err
-	}
-
-	if len(normalizedEntities) > 0 {
-		texts := make([]string, len(normalizedEntities))
-		for i, e := range normalizedEntities {
-			parts := []string{e.Name}
-			if e.Type != "" {
-				parts = append(parts, e.Type)
-			}
-			if e.Description != "" {
-				parts = append(parts, e.Description)
-			}
-			texts[i] = strings.Join(parts, " — ")
-		}
-		vectors, err := p.embedChunks(ctx, texts)
-		if err != nil {
-			return fmt.Errorf("chunking: embed entities: %w", err)
-		}
-		records := make([]VectorRecord, 0, len(normalizedEntities))
-		for i, e := range normalizedEntities {
-			if i >= len(vectors) {
-				break
-			}
-			records = append(records, VectorRecord{
-				ID:      "entity:" + NormalizeGraphName(e.Name),
-				Vector:  vectors[i],
-				Content: texts[i],
-				Metadata: map[string]any{
-					"kind":        "entity",
-					"name":        e.Name,
-					"entity_type": e.Type,
-					"source_ids":  e.SourceIDs,
-				},
-			})
-		}
-		if err := p.cfg.Vector.Upsert(ctx, NSEntitiesVDB, records); err != nil {
-			return fmt.Errorf("chunking: write entities_vdb: %w", err)
-		}
-		if err := p.cfg.Vector.Flush(ctx, NSEntitiesVDB); err != nil {
-			return fmt.Errorf("chunking: flush entities_vdb: %w", err)
-		}
-	}
-	if len(normalizedRelations) > 0 {
-		texts := make([]string, len(normalizedRelations))
-		for i, r := range normalizedRelations {
-			parts := []string{r.Source, "->", r.Target}
-			if r.Description != "" {
-				parts = append(parts, r.Description)
-			}
-			if len(r.Keywords) > 0 {
-				parts = append(parts, strings.Join(r.Keywords, ", "))
-			}
-			texts[i] = strings.Join(parts, " ")
-		}
-		vectors, err := p.embedChunks(ctx, texts)
-		if err != nil {
-			return fmt.Errorf("chunking: embed relations: %w", err)
-		}
-		records := make([]VectorRecord, 0, len(normalizedRelations))
-		for i, r := range normalizedRelations {
-			if i >= len(vectors) {
-				break
-			}
-			records = append(records, VectorRecord{
-				ID:      "relation:" + NormalizeGraphName(r.Source) + "->" + NormalizeGraphName(r.Target),
-				Vector:  vectors[i],
-				Content: texts[i],
-				Metadata: map[string]any{
-					"kind":       "relation",
-					"source":     r.Source,
-					"target":     r.Target,
-					"keywords":   r.Keywords,
-					"weight":     r.Weight,
-					"source_ids": r.SourceIDs,
-				},
-			})
-		}
-		if err := p.cfg.Vector.Upsert(ctx, NSRelationsVDB, records); err != nil {
-			return fmt.Errorf("chunking: write relationships_vdb: %w", err)
-		}
-		if err := p.cfg.Vector.Flush(ctx, NSRelationsVDB); err != nil {
-			return fmt.Errorf("chunking: flush relationships_vdb: %w", err)
-		}
-	}
-	return nil
 }
 
 func (p *Pipeline) embedChunks(ctx context.Context, texts []string) ([][]float32, error) {
